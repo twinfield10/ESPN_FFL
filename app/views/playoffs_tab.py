@@ -39,7 +39,8 @@ SEEDS_CONFIG: Dict[str, object] = {
     "Status": st.column_config.TextColumn(
         width="small",
         help="Bye: skips the first round. In: plays the first round. Out: below the "
-             "playoff line."),
+             "playoff line. Ineligible: barred by a league rule ESPN does not enforce, "
+             "and seeded below every eligible team."),
     "Tiebreak": st.column_config.TextColumn(
         help="Which teams this one is level with on win percentage, and the league "
              "rule that ordered them. Division winners and wildcards are ranked "
@@ -156,7 +157,9 @@ def seeds_frame(seeds: pl.DataFrame, settings: dict) -> pl.DataFrame:
     byes = po.byes(n)
     multi_div = seeds["division"].n_unique() > 1
     record = pl.format("{}-{}-{}", "wins", "losses", "ties")
-    status = (pl.when(pl.col("seed") <= byes).then(pl.lit("Bye"))
+    eligible = pl.col("eligible") if "eligible" in seeds.columns else pl.lit(True)
+    status = (pl.when(~eligible).then(pl.lit("Ineligible"))
+              .when(pl.col("seed") <= byes).then(pl.lit("Bye"))
               .when(pl.col("in_playoffs")).then(pl.lit("In"))
               .otherwise(pl.lit("Out")))
     division = (pl.when(pl.col("division_winner"))
@@ -279,7 +282,8 @@ def render_playoffs(selection: session.Selection) -> None:
     if not divisions:
         st.info(f"No {selection.season} results in `team_stats` yet.")
         return
-    seeds = po.seed(games, divisions, settings)
+    ineligible = (selection.meta or {}).get("playoff_ineligible") or []
+    seeds = po.seed(games, divisions, settings, ineligible)
 
     n = int(settings.get("playoff_team_count") or 0)
     rule = po.TIEBREAK_LABELS.get(settings.get("seeding_rule"), settings.get("seeding_rule"))
@@ -293,7 +297,9 @@ def render_playoffs(selection: session.Selection) -> None:
         + (", with division winners (★) seeded first" if multi_div else "")
         + "."
         + (" Seeding is fixed — no reseeding between rounds." if not settings.get("reseed")
-           else " ESPN reseeds between rounds; later rounds here assume it does not."))
+           else " ESPN reseeds between rounds; later rounds here assume it does not.")
+        + (f" Ineligible by league rule: {', '.join(ineligible)} — every team below "
+           f"them moves up. ESPN's own standings do not know this." if ineligible else ""))
 
     st.subheader("Seeds")
     st.dataframe(_styled(seeds_frame(seeds, settings), selection.my_owner, n),

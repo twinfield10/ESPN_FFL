@@ -210,13 +210,17 @@ def _draft_with_prior(cfg: Dict, seasons, season: int, league_key: str, segment,
 
 def _build_playoff_odds(season: int, league_key: str,
                         lineups: Optional[pd.DataFrame],
-                        team_stats: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
+                        team_stats: Optional[pd.DataFrame],
+                        ineligible: Sequence[str] = ()) -> Optional[pd.DataFrame]:
     """Simulate the rest of the season for one league. None, logged, when it cannot.
 
     Reads the frames this run built, else the stored ones, and the stored
     ``meta.json`` for the playoff settings and fixtures the lineups build records.
     ROS ranks and bye weeks are local files the nightly already maintains; without
     them it still runs, ordering lineups by projection and ignoring byes, and says so.
+
+    ``ineligible`` comes from ``config.yaml`` rather than the stored meta, which this
+    same run has not written yet -- a change to the list counts tonight, not tomorrow.
     """
     import polars as pl
 
@@ -231,6 +235,7 @@ def _build_playoff_odds(season: int, league_key: str,
         return pl.read_parquet(path) if path.exists() else None
 
     meta = store.read_meta(season, league_key, missing_ok=True) or {}
+    meta = {**meta, "playoff_ineligible": list(ineligible)}
     lu, ts = frame(lineups, "lineups"), frame(team_stats, "team_stats")
     if lu is None or ts is None or not meta.get("playoff_settings") or not meta.get("fixtures"):
         _log("  playoff_odds needs lineups, team_stats and meta playoff_settings/fixtures "
@@ -612,7 +617,8 @@ def refresh_league(
                      f"{timings['pool']:.2f}s")
 
     if "playoff_odds" in what:
-        playoff_odds = _build_playoff_odds(season, league_key, lineups, team_stats)
+        playoff_odds = _build_playoff_odds(season, league_key, lineups, team_stats,
+                                           cfg.get("playoff_ineligible") or [])
         if playoff_odds is not None:
             timings["playoff_odds"] = playoff_odds.attrs.pop("elapsed", 0.0)
 
@@ -640,6 +646,8 @@ def refresh_league(
             "display_name": cfg["display_name"],
             "primary_owner": cfg["primary_own"],
             "league_id": int(cfg["ID"]),
+            # Written every run, so removing an owner from config clears it.
+            "playoff_ineligible": cfg.get("playoff_ineligible") or [],
             # The week matters: "present" now means the file also carries rows for
             # the week being built, because a 60-row file from three weeks ago was
             # reporting FantasyPros as live. `league` is None on a run that built

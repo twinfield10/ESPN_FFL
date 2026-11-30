@@ -65,7 +65,7 @@ def build_lg_vars(config: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str
 
     Returns:
         dict: ``{display_name: {ID, ESPN_S2, SWID, start, end, primary_own, key,
-        display_name, prior}}``. ``prior`` is a
+        display_name, prior, playoff_ineligible}}``. ``prior`` is a
         :class:`Scripts.prior_league.PriorSegment` or None.
     """
     # Deferred: prior_league imports this module.
@@ -90,6 +90,9 @@ def build_lg_vars(config: Optional[Dict[str, Any]] = None) -> Dict[str, Dict[str
             # malformed block fails on load, not halfway through a nightly. See
             # Scripts/prior_league.py.
             "prior": parse_prior(data.get("prior")),
+            # Owners a league rule bars from the playoffs, which ESPN cannot
+            # enforce. See Scripts/playoffs.py.
+            "playoff_ineligible": list(data.get("playoff_ineligible") or []),
         }
     return lg_vars
 

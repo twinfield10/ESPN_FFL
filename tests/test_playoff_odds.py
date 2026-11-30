@@ -110,6 +110,22 @@ def test_certain_outcomes_come_out_certain():
     assert by["A"]["likeliest_opponent"] == "C" and by["A"]["likeliest_opponent_p"] == 1.0
 
 
+def test_an_ineligible_team_never_makes_the_playoffs_but_still_plays():
+    """The best team, barred, wins its games and takes no spot; the next team up does."""
+    teams = ["A", "B", "C", "D"]
+    table = _table([("A", "B", 100, 90), ("C", "D", 100, 90)], teams)
+    mus = {"A": 150, "B": 100, "C": 120, "D": 80}
+    weeks = [3, 4, 5]
+    strengths = {(t, w): odds.Strength(mus[t], 0.0, 9) for t in teams for w in weeks}
+    out = odds.simulate(table, [(3, "A", "C"), (3, "B", "D")], strengths,
+                        _settings(2, [[4], [5]]), n=50, ineligible=["A"])
+    by = {r["team_owner"]: r for r in out.iter_rows(named=True)}
+    assert by["A"]["p_playoffs"] == 0.0 and by["A"]["p_champion"] == 0.0
+    assert by["A"]["exp_wins"] == 2.0          # its games still count for everyone else
+    assert by["C"]["p_seed_1"] == 1.0 and by["B"]["p_seed_2"] == 1.0
+    assert by["C"]["p_champion"] == 1.0
+
+
 def test_identical_teams_split_a_coin_flip_evenly():
     teams = ["A", "B"]
     strengths = {(t, w): odds.Strength(100.0, 20.0, 9) for t in teams for w in (2, 3)}
