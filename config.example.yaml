@@ -65,6 +65,12 @@ leagues:
       owners:
         1: 'Owner One'
         2: 'Owner Two'
+    # Optional, any league: owners barred from the playoffs by a league rule ESPN
+    # cannot enforce (Jeffs_League 2026: started a QB in week 9). They play out the
+    # season but are seeded below every eligible team, so the next team moves up --
+    # in the Playoffs tab and the nightly odds. See Scripts/playoffs.py.
+    playoff_ineligible:
+      - 'Owner Two'
 
 # FantasyPros session, for the projections scrape. OPTIONAL but strongly recommended.
 #

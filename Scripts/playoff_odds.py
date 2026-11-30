@@ -39,6 +39,10 @@ dispersion model the Matchup tab's win probability is calibrated on; a lineup's 
 the independent sum, as that model measured. A player whose game this week is over
 counts his actual with no spread.
 
+**Ineligible teams** (``meta["playoff_ineligible"]``) still play out the regular
+season -- their games decide everyone else's record -- but are seeded below every
+eligible team, so they never take a playoff spot. See :func:`Scripts.playoffs.order`.
+
 **Not modelled:** waivers and trades (rosters are frozen), commissioner adjustments in
 future weeks, and correlation between players.
 
@@ -216,7 +220,8 @@ def team_strengths(values: pl.DataFrame, slots: Dict[str, int], weeks: Sequence[
 
 def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
              strengths: Dict[Tuple[str, int], Strength], settings: Dict[str, Any],
-             n: int = N_SIMS, seed: int = DEFAULT_SEED) -> pl.DataFrame:
+             n: int = N_SIMS, seed: int = DEFAULT_SEED,
+             ineligible: Sequence[str] = ()) -> pl.DataFrame:
     """Play out the remaining regular season and the bracket ``n`` times.
 
     Args:
@@ -227,6 +232,7 @@ def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
         settings: ``meta["playoff_settings"]``.
         n: Simulations.
         seed: RNG seed.
+        ineligible: Teams barred from the playoffs; see :func:`Scripts.playoffs.order`.
 
     Returns:
         pl.DataFrame: One row per team -- ``team_owner``, ``p_seed_<k>`` for each
@@ -242,6 +248,7 @@ def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
     round_weeks = po.round_weeks(settings, len(rounds))
     n_byes = po.byes(k)
     multi_div = len(set(table.divisions.values())) > 1
+    barred = set(ineligible)
 
     weeks = sorted({w for w, _, _ in fixtures} | {w for r in round_weeks for w in r})
     draws: Dict[Tuple[str, int], np.ndarray] = {}
@@ -260,7 +267,7 @@ def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
         sim = table.copy()
         for w, a, b in fixtures:
             sim.add(a, b, draws[(a, w)][i], draws[(b, w)][i])
-        seeded, winners = po.order(sim, rule)
+        seeded, winners = po.order(sim, rule, barred)
         for pos, team in enumerate(seeded, start=1):
             seeds[team][pos] += 1
             wins[team] += sim.w[team]
@@ -357,7 +364,8 @@ def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: i
         lineups: The ``lineups`` artifact.
         team_stats: The stitched ``team_stats`` artifact.
         meta: ``meta.json``; needs ``playoff_settings``, ``fixtures`` and
-            ``current_matchup_period``.
+            ``current_matchup_period``. ``playoff_ineligible``, when present, lists
+            teams barred from the playoffs.
         season: Season year.
         ros_frame: :func:`Scripts.ros.load_ros`; None orders every player by value.
         byes: :func:`Scripts.draft.board.bye_weeks`; None treats nobody as on bye.
@@ -400,7 +408,8 @@ def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: i
     slots = slot_counts(week_frame, meta)
     strengths = team_strengths(values, slots, weeks, current, byes or {}, model)
 
-    odds = simulate(table, fixtures, strengths, settings, n=n, seed=seed)
+    odds = simulate(table, fixtures, strengths, settings, n=n, seed=seed,
+                    ineligible=meta.get("playoff_ineligible") or ())
     reg_weeks = sorted({w for w, _, _ in fixtures})
     per_week = {t: (np.mean([strengths[(t, w)].mu for w in reg_weeks]) if reg_weeks else None)
                 for t in table.teams}

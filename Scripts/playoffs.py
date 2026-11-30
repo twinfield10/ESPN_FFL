@@ -27,6 +27,13 @@ league was recreated after week 9, so ESPN's records -- and its ``playoffSeed`` 
 weeks 10 onward only. The stitched ``team_stats`` (``Scripts.prior_league``) carries
 the whole season with both owners pinned, which is everything head-to-head needs.
 
+**Ineligible teams.** A league can bar teams from the playoffs by a rule of its own
+that ESPN cannot enforce -- Jeffs_League bars anyone who started a quarterback in
+week 9. ``config.yaml`` lists them under ``playoff_ineligible``, the nightly copies
+that to ``meta["playoff_ineligible"]``, and :func:`order` seeds them below every
+eligible team, so the next team down takes the spot. ESPN's own bracket knows
+nothing of this; the commissioner has to fix it by hand.
+
 See ``docs/plans/57-playoff-bracket.md``.
 """
 
@@ -274,25 +281,41 @@ def rank(teams: Sequence[str], table: Table, rule: str) -> List[str]:
             for x in _break_tie(tier, table, rule)]
 
 
-def order(table: Table, rule: str) -> Tuple[List[str], List[str]]:
+def order(table: Table, rule: str,
+          ineligible: Sequence[str] = ()) -> Tuple[List[str], List[str]]:
     """Every team in seed order, and the division winners.
 
     Division winners are seeded first when the league has more than one division.
+    Teams in ``ineligible`` are seeded after every eligible team, whatever their
+    record, so each eligible team below them moves up a place; a division is won by
+    its best *eligible* team.
+
+    Args:
+        table: Standings.
+        rule: ESPN ``playoffSeedingRule``.
+        ineligible: Team keys barred from the playoffs by a league rule ESPN does not
+            know about -- ``meta["playoff_ineligible"]``.
 
     Returns:
         tuple: ``(order, division_winners)``.
     """
+    barred = set(ineligible)
+    eligible = [x for x in table.teams if x not in barred]
     names = sorted(set(table.divisions.values()))
     winners: List[str] = []
     if len(names) > 1:
         for name in names:
-            members = [x for x in table.teams if table.divisions[x] == name]
-            winners.append(rank(members, table, rule)[0])
-    rest = [x for x in table.teams if x not in winners]
-    return rank(winners, table, rule) + rank(rest, table, rule), winners
+            members = [x for x in eligible if table.divisions[x] == name]
+            if members:
+                winners.append(rank(members, table, rule)[0])
+    rest = [x for x in eligible if x not in winners]
+    out = (rank(winners, table, rule) + rank(rest, table, rule)
+           + rank([x for x in table.teams if x in barred], table, rule))
+    return out, winners
 
 
-def seed(games: pl.DataFrame, divisions: Dict[str, str], settings: Dict[str, Any]) -> pl.DataFrame:
+def seed(games: pl.DataFrame, divisions: Dict[str, str], settings: Dict[str, Any],
+         ineligible: Sequence[str] = ()) -> pl.DataFrame:
     """Seed every team as if the regular season ended after the games given.
 
     Args:
@@ -301,43 +324,52 @@ def seed(games: pl.DataFrame, divisions: Dict[str, str], settings: Dict[str, Any
         divisions: ``{team: division name}`` for every team, including any that have
             not played.
         settings: From :func:`settings_from_espn`.
+        ineligible: Teams barred from the playoffs; see :func:`order`.
 
     Returns:
         pl.DataFrame: One row per team in seed order -- ``seed``, ``team``,
-        ``division``, ``division_winner``, ``in_playoffs``, ``wins``, ``losses``,
-        ``ties``, ``win_pct``, ``points_for``, ``points_against``, ``tiebreak``.
+        ``division``, ``division_winner``, ``eligible``, ``in_playoffs``, ``wins``,
+        ``losses``, ``ties``, ``win_pct``, ``points_for``, ``points_against``,
+        ``tiebreak``.
     """
     table = table_from_games(games, divisions)
     rule = settings.get("seeding_rule") or "TOTAL_POINTS_SCORED"
-    seeded, winners = order(table, rule)
+    barred = set(ineligible)
+    seeded, winners = order(table, rule, barred)
     n = int(settings.get("playoff_team_count") or 0)
     return pl.DataFrame({
         "seed": list(range(1, len(seeded) + 1)),
         "team": seeded,
         "division": [table.divisions[x] for x in seeded],
         "division_winner": [x in winners for x in seeded],
-        "in_playoffs": [i < n for i in range(len(seeded))],
+        "eligible": [x not in barred for x in seeded],
+        "in_playoffs": [i < n and x not in barred for i, x in enumerate(seeded)],
         "wins": [table.w[x] for x in seeded],
         "losses": [table.l[x] for x in seeded],
         "ties": [table.t[x] for x in seeded],
         "win_pct": [table.pct(x) for x in seeded],
         "points_for": [table.points(x) for x in seeded],
         "points_against": [round(table.pa[x], POINTS_DECIMALS) for x in seeded],
-        "tiebreak": _tiebreak_notes(seeded, winners, table, rule),
+        "tiebreak": _tiebreak_notes(seeded, winners, table, rule, barred),
     }, schema_overrides={"wins": pl.Int64, "losses": pl.Int64, "ties": pl.Int64})
 
 
 def _tiebreak_notes(seeded: List[str], winners: List[str], table: Table,
-                    rule: str) -> List[str]:
+                    rule: str, barred: Sequence[str] = ()) -> List[str]:
     """One line per team saying which tie it was in and what settled it.
 
     Empty for a team level with nobody in its group (division winners and wildcards
     are ranked separately, so a 7-4 division winner is not "tied" with a 7-4
-    wildcard). The wording names the rule that applied, not every step of it.
+    wildcard). Ineligible teams are ranked apart from everyone else for the same
+    reason. The wording names the rule that applied, not every step of it.
     """
+    barred = set(barred)
     out = []
     for x in seeded:
-        pool = winners if x in winners else [y for y in seeded if y not in winners]
+        if x in winners:
+            pool = winners
+        else:
+            pool = [y for y in seeded if y not in winners and (y in barred) == (x in barred)]
         level = [y for y in pool if table.pct(y) == table.pct(x)]
         if len(level) == 1:
             out.append("")

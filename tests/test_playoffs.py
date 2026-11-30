@@ -70,6 +70,30 @@ def test_division_winners_are_seeded_above_better_wildcards():
     assert seeds["division_winner"].to_list()[:2] == [True, True]
 
 
+def test_an_ineligible_team_is_seeded_last_and_everyone_below_moves_up():
+    """Jeffs_League 2026: a week-9 QB start bars a team, whatever its record."""
+    g = games(("A", "B", 100, 90), ("C", "D", 120, 80), ("A", "C", 70, 110),
+              ("B", "D", 95, 85))
+    # Without the rule: C, B, A, D. C is barred, so B takes the one seed.
+    seeds = po.seed(g, {t: "" for t in "ABCD"}, settings(2), ineligible=["C"])
+    assert order(seeds) == ["B", "A", "D", "C"]
+    assert seeds["in_playoffs"].to_list() == [True, True, False, False]
+    assert seeds["eligible"].to_list() == [True, True, True, False]
+    # A barred team is never "tied" with an eligible one.
+    assert seeds["tiebreak"].to_list()[-1] == ""
+
+
+def test_a_barred_division_leader_hands_the_division_to_the_next_team():
+    g = games(("E1", "E2", 100, 90), ("E1", "W2", 100, 90),
+              ("W2", "W1", 100, 90), ("W2", "E2", 100, 90), ("W1", "E2", 100, 90))
+    div = {"E1": "East", "E2": "East", "W1": "West", "W2": "West"}
+    seeds = po.seed(g, div, settings(3), ineligible=["E1"])
+    winners = seeds.filter(pl.col("division_winner"))["team"].to_list()
+    assert sorted(winners) == ["E2", "W2"]
+    assert order(seeds)[-1] == "E1"
+    assert not seeds.filter(pl.col("team") == "E1")["in_playoffs"].item()
+
+
 def test_h2h_three_way_tie_matches_jeffs_order():
     """Jeffs 2026 (weeks 1-11): Jeff 3-1, Sam 2-1, Tommy 0-3 in games among three
     7-4 teams, so the league's top scorer is seeded last of the three."""
