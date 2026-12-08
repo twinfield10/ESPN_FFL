@@ -58,10 +58,26 @@ def test_a_week_espn_has_no_box_scores_for_is_refused(league):
         sps.get_ply_stats_by_matchup(1, 2026, "s", "e", weeks=[8])
 
 
-def test_league_521152_runs_weeks_15_and_17_as_their_own_periods():
-    two_week = {w: w for w in range(1, 15)} | {15: 15, 16: 15, 17: 16}
-    assert sps.current_matchup_period(FakeLeague(17, 521152, two_week)) == 17
-    assert sps.current_matchup_period(FakeLeague(17, 2, two_week)) == 16
+#: Winfield_Football's real map, 2025 and 2026: playoff periods 14 = weeks 14-15 and
+#: 15 = weeks 16-17.
+TWO_WEEK = {w: w for w in range(1, 14)} | {14: 14, 15: 14, 16: 15, 17: 15}
+
+
+@pytest.mark.parametrize("current", [14, 15, 16, 17])
+def test_a_two_week_period_loses_no_week(monkeypatch, current):
+    """The loop walks scoring weeks. Walking periods, week 16 was never fetched."""
+    lg = FakeLeague(current, 521152, TWO_WEEK)
+    monkeypatch.setattr(sps, "fetch_league", lambda **kw: lg)
+    import Scripts.scoring as scoring
+    monkeypatch.setattr(scoring, "get_scoring_table", lambda league: pd.DataFrame())
+    sps.get_ply_stats_by_matchup(1, 2026, "s", "e")
+    assert lg.loaded == list(range(1, current + 1))
+
+
+def test_the_current_week_is_the_scoring_week_for_any_league():
+    assert sps.current_scoring_week(FakeLeague(16, 521152, TWO_WEEK)) == 16
+    assert sps.current_scoring_week(FakeLeague(16, 2, TWO_WEEK)) == 16
+    assert sps.current_scoring_week(FakeLeague(0)) == 1      # pre-draft
 
 
 @pytest.fixture
@@ -88,7 +104,7 @@ def ingest(monkeypatch):
     return asked
 
 
-def test_build_week_frame_asks_for_the_current_period_only(ingest):
+def test_build_week_frame_asks_for_the_current_week_only(ingest):
     out = eq.build_week_frame("x", 2026)
     assert ingest == [[7]]
     # The same merge as the full build: a rostered row wins over the free-agent sample.

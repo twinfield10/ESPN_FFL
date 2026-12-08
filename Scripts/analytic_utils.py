@@ -977,11 +977,12 @@ def season_stats_analysis(
     if week is None:
         week = df.query(f"year == {df.year.max()}").week.max()
 
-    current_matchup_period = league.settings.week_to_matchup_period[league.current_week]
+    # `team_stats` rows are scoring weeks, which a two-week playoff period splits.
+    current_week = league.current_week
     df = df.query("is_meaningful_game == True")
 
     df_current_year = df.query(f"year == {league.year}")
-    df_current_week = df_current_year.query(f"week == {current_matchup_period - 1}")
+    df_current_week = df_current_year.query(f"week == {current_week - 1}")
 
     print("----------------------------------------------------------------")
     print(
@@ -1365,8 +1366,9 @@ def all_time_stats_analysis(
         df (pd.DataFrame): Historical records dataframe
     """
 
-    current_matchup_period = league.settings.week_to_matchup_period[league.current_week]
-    df = df.query(f"(year < {league.year}) or (year == {league.year} and week <= {current_matchup_period - 1})")
+    # `team_stats` rows are scoring weeks, which a two-week playoff period splits.
+    current_week = league.current_week
+    df = df.query(f"(year < {league.year}) or (year == {league.year} and week <= {current_week - 1})")
     df_current_year = df.query("is_meaningful_game == True")
 
     min_yr = df.year.min()

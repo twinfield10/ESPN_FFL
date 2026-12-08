@@ -176,14 +176,23 @@ def test_the_pipeline_reads_total_points_and_does_not_re_add_the_adjustment():
     from Scripts import scrape_team_stats
 
     src = inspect.getsource(scrape_team_stats)
-    for score in ('"team_score"] = matchup.home_score',
-                  '"opp_score"] = matchup.away_score'):
+    for score in ("matchup.home_score, current_week", "matchup.away_score, current_week"):
         assert score in src, (
             "team_score must stay ESPN's own totalPoints. The adjustment is inside "
             "it; team_stats carries the adjustment as its own column so a lineup "
             "sum can be reconciled against the score, not so the score can be "
             "rebuilt from parts."
         )
+
+    # And it reaches `team_score` untouched for a one-week matchup -- every regular
+    # season -- even with an adjustment on record. Only a two-week playoff round is
+    # split per week, and its weeks still sum to ESPN's total (test_playoff_periods).
+    from types import SimpleNamespace
+    league = SimpleNamespace(
+        settings=SimpleNamespace(matchup_periods={"1": [1]},
+                                 week_to_matchup_period={1: 1}),
+        points_by_week={(1, 3): 131.06}, point_adjustments={(1, 3): -50.0})
+    assert scrape_team_stats.split_period_score(league, 1, 3, 81.06, 2)[0] == 81.06
 
 
 @pytest.mark.parametrize("payload,expected", [

@@ -168,16 +168,46 @@ def adjustments(fixtures: Sequence[dict], rosters: Sequence[tuple]) -> Dict[str,
     Returns:
         dict: ``{roster_owner: points}``, holding only the non-zero ones.
     """
+    return _per_owner(fixtures, rosters, ADJUSTMENT_COLUMNS)
+
+
+#: ``team_stats`` columns holding what each side scored in the earlier weeks of a
+#: matchup period that spans more than one -- Winfield_Football's playoff rounds.
+CARRIED_COLUMNS = ("carried_score", "opp_carried_score")
+
+
+def carried(fixtures: Sequence[dict], rosters: Sequence[tuple]) -> Dict[str, float]:
+    """Each team's points from the earlier weeks of a multi-week matchup, by roster owner.
+
+    **A two-week playoff round is one matchup.** In its second week the scoreboard
+    reads both weeks, and this page sums only the lineup in front of it -- so a team
+    30 points up after week 14 would read as level. The first week is over, so it
+    joins the total exactly as an adjustment does: in the projection, out of the
+    spread. Zero everywhere else, and absent from a store built before the column.
+
+    Args:
+        fixtures: ``team_stats`` rows for one week.
+        rosters: ``(owner, team_name)`` for every team with a stored roster.
+
+    Returns:
+        dict: ``{roster_owner: points}``, holding only the non-zero ones.
+    """
+    return _per_owner(fixtures, rosters, CARRIED_COLUMNS)
+
+
+def _per_owner(fixtures: Sequence[dict], rosters: Sequence[tuple],
+               columns: Sequence[str]) -> Dict[str, float]:
+    """A team-week number read off both sides of every fixture, by roster owner."""
     alias, _ = _alias(fixtures, rosters)
 
     out: Dict[str, float] = {}
     for row in fixtures:
-        for owner_key, adjustment_key in (("team_owner", ADJUSTMENT_COLUMNS[0]),
-                                          ("opp_owner", ADJUSTMENT_COLUMNS[1])):
+        for owner_key, column in (("team_owner", columns[0]),
+                                  ("opp_owner", columns[1])):
             owner = alias.get(row.get(owner_key))
             if not owner:
                 continue
-            points = float(row.get(adjustment_key) or 0.0)
+            points = float(row.get(column) or 0.0)
             if points:
                 out[owner] = points
     return out

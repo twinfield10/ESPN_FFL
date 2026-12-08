@@ -629,6 +629,9 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
         fixtures = year.filter(pl.col("week") == week)
         pairs: Dict[str, str] = {}
         adjusted: Dict[str, float] = {}
+        # The earlier week of a two-week playoff round. On the card's matchup only:
+        # the standings' `This Week` is a week, not a round. See `matchup_sim.carried`.
+        carried_in: Dict[str, float] = {}
         if fixtures.is_empty():
             notes.append(f"Week {week} is not in `team_stats` yet.")
         else:
@@ -638,10 +641,11 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
                 else [(o, None) for o in projections])
             fixture_rows = fixtures.select(
                 ["team_owner", "team_name", "opp_owner", "opp_name"]
-                + [c for c in sim.ADJUSTMENT_COLUMNS
+                + [c for c in sim.ADJUSTMENT_COLUMNS + sim.CARRIED_COLUMNS
                    if c in fixtures.columns]).to_dicts()
             pairs, identity_notes = sim.opponent_map(fixture_rows, identities)
             adjusted = sim.adjustments(fixture_rows, identities)
+            carried_in = sim.carried(fixture_rows, identities)
             notes.extend(identity_notes)
 
         # Into every lineup-derived total on the card, so the headline, the
@@ -681,10 +685,19 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
                 theirs, _ = lu.current_lineup(opponent_rows, points_column)
                 result = sim.outcome(
                     sim.side(owner, current, points_column, fitted,
-                             adjustment=adjusted.get(owner, 0.0)),
+                             adjustment=adjusted.get(owner, 0.0)
+                             + carried_in.get(owner, 0.0)),
                     sim.side(opponent, theirs, points_column, fitted,
-                             adjustment=adjusted.get(opponent, 0.0)))
-                opponent_projected = projections[opponent]
+                             adjustment=adjusted.get(opponent, 0.0)
+                             + carried_in.get(opponent, 0.0)))
+                projected = projected + carried_in.get(owner, 0.0)
+                opponent_projected = projections[opponent] + carried_in.get(opponent, 0.0)
+                if carried_in:
+                    notes.append(
+                        f"Two-week matchup: **{owner}** carries "
+                        f"`{carried_in.get(owner, 0.0):.1f}` and **{opponent}** "
+                        f"`{carried_in.get(opponent, 0.0):.1f}` from its first week, "
+                        f"counted in the projection and the win probability.")
                 win, margin = result.win, result.margin
                 for name in (owner, opponent):
                     if adjusted.get(name):

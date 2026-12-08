@@ -560,3 +560,69 @@ def fixtures_from_league(league: Any, regular_season_periods: int) -> List[List[
             if team.team_id < opp.team_id:
                 out.append([period, team.owner, opp.owner])
     return sorted(out)
+
+
+def week_scores(team_stats: pl.DataFrame, season: int) -> Dict[Tuple[str, int], float]:
+    """``{(team_owner, scoring_week): points}`` for one season of ``team_stats``.
+
+    One row per scoring week, so a two-week round (Winfield_Football) is the sum of
+    two entries rather than one period total recorded twice.
+    """
+    if team_stats is None or team_stats.is_empty():
+        return {}
+    rows = (team_stats.filter(pl.col("year") == season)
+            .select(pl.col("team_owner"), pl.col("week").cast(pl.Int64),
+                    pl.col("team_score").cast(pl.Float64)))
+    return {(t, int(w)): float(p) for t, w, p in rows.iter_rows() if p is not None}
+
+
+def bracket_results(rounds: List[List[Game]], weeks: List[List[int]],
+                    by_seed: Dict[int, str], scores: Dict[Tuple[str, int], float],
+                    current_week: int) -> List[List[Dict[str, Any]]]:
+    """The bracket as it has actually been played, round by round.
+
+    A round has started once its first scoring week has, and is decided once its last
+    is over -- so a two-week round shows a running score through both weeks and names
+    no winner until the second is done. A winner fills the next round's slot; a tie
+    goes to the better seed, as in :func:`Scripts.playoff_odds.simulate`.
+
+    Args:
+        rounds: :func:`bracket`.
+        weeks: :func:`round_weeks`.
+        by_seed: ``{seed: team}``.
+        scores: :func:`week_scores`.
+        current_week: The scoring week in progress.
+
+    Returns:
+        list: Per round, per game: ``high``/``low`` (team, or None while the game
+        feeding the slot is undecided), ``high_score``/``low_score`` (None before the
+        round starts), ``winner`` (None until decided).
+    """
+    out: List[List[Dict[str, Any]]] = []
+    previous: List[Optional[str]] = []
+    for r, games in enumerate(rounds):
+        rw = weeks[r] if r < len(weeks) else []
+        started = bool(rw) and rw[0] <= current_week
+        decided = bool(rw) and rw[-1] < current_week
+        results, winners = [], []
+        for g in games:
+            teams = []
+            for slot in (g.high, g.low):
+                if slot.seed is not None:
+                    teams.append(by_seed.get(slot.seed))
+                else:
+                    teams.append(previous[slot.winner_of]
+                                 if slot.winner_of is not None
+                                 and slot.winner_of < len(previous) else None)
+            hi, lo = teams
+            sc = [round(sum(scores.get((t, w), 0.0) for w in rw if w <= current_week), 2)
+                  if started and t is not None else None for t in teams]
+            winner = None
+            if decided and hi is not None and lo is not None:
+                winner = hi if sc[0] >= sc[1] else lo
+            results.append({"high": hi, "low": lo, "high_score": sc[0],
+                            "low_score": sc[1], "winner": winner})
+            winners.append(winner)
+        out.append(results)
+        previous = winners
+    return out

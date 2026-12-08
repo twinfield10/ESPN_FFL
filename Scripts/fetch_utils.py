@@ -5,7 +5,7 @@ import os
 import re
 import requests
 import warnings
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -125,6 +125,60 @@ def read_point_adjustments(payload: dict) -> Dict[Tuple[int, int], float]:
     return out
 
 
+def read_points_by_week(payload: dict) -> Dict[Tuple[int, int], float]:
+    """Each team's points in each scoring week, by ``(scoring_week, team_id)``.
+
+    **Only a multi-week matchup period needs this.** Winfield_Football plays its
+    playoff rounds over two scoring weeks (periods 14 = weeks 14-15, 15 = weeks
+    16-17), and ESPN's ``totalPoints`` -- which is what ``BoxScore.home_score``
+    carries -- is the *period* total. ``box_scores(15)`` and ``box_scores(14)`` return
+    the same 271.76 for the same team, while the lineup each one carries is that one
+    week's (145.50 and 126.26). ``pointsByScoringPeriod`` is the split, and
+    ``espn_api`` does not expose it.
+
+    It excludes a commissioner adjustment, exactly as the per-week lineup sums do:
+    see :func:`read_point_adjustments`.
+
+    Args:
+        payload: A parsed league response carrying ``schedule`` from a
+            ``mMatchupScore`` view.
+
+    Returns:
+        dict: ``{(scoring_week, team_id): points}`` for every side ESPN reports.
+    """
+    out: Dict[Tuple[int, int], float] = {}
+    for matchup in payload.get("schedule") or []:
+        for team_of in ("home", "away"):
+            side = matchup.get(team_of) or {}
+            if "teamId" not in side:
+                continue
+            for week, points in (side.get("pointsByScoringPeriod") or {}).items():
+                out[(int(week), int(side["teamId"]))] = float(points or 0.0)
+    return out
+
+
+def period_weeks(league: League, week: int) -> List[int]:
+    """The scoring weeks of the matchup period ``week`` falls in, in order.
+
+    ``[week]`` for every period in every league here except Winfield_Football's
+    playoffs, which run two weeks each. Falls back to ``[week]`` for a league object
+    without the map, so a caller never has to special-case it.
+
+    Args:
+        league: A league from :func:`fetch_league`.
+        week: A scoring week.
+
+    Returns:
+        list: Scoring weeks, ascending.
+    """
+    periods = getattr(league.settings, "matchup_periods", None) or {}
+    period = (getattr(league.settings, "week_to_matchup_period", None) or {}).get(week)
+    if period is None:
+        return [week]
+    weeks = periods.get(str(period)) or periods.get(period) or [week]
+    return sorted(int(w) for w in weeks)
+
+
 def get_roster_settings(league: League) -> None:
     """This grabs the roster and starting lineup settings for the league
     - Grabs the dictionary containing the number of players of each position a roster contains
@@ -230,6 +284,9 @@ def get_roster_settings(league: League) -> None:
     # be a round-trip for nothing. See :func:`read_point_adjustments` for why this is
     # read at all when `totalPoints` already carries it.
     league.point_adjustments = read_point_adjustments(r)
+    # Each team's points per scoring week, from the same `schedule`. Only a matchup
+    # period longer than one week needs it -- see :func:`read_points_by_week`.
+    league.points_by_week = read_points_by_week(r)
 
     # Playoff rules -- team count, seeding tiebreaker, the weeks each round is played
     # in -- from the same payload once more. `espn_api` exposes a
@@ -407,11 +464,12 @@ def fetch_league(
     # Load current league data
     print(f"BUILDING {year} Season For {league.name} ")
 
-    # Pre-draft, ESPN reports current_week as 0; clamp so the matchup-period
-    # lookup below resolves.
+    # Pre-draft, ESPN reports current_week as 0; clamp so week 1 resolves.
     league.current_week = max(league.current_week, 1)
-    current_matchup_period = league.settings.week_to_matchup_period[league.current_week]
-    league.load_roster_week(current_matchup_period)
+    # `load_roster_week` takes a *scoring week*. This passed the matchup period, which
+    # is the same number until a period spans two weeks -- Winfield_Football's
+    # playoffs -- and then loaded week 14's rosters during week 15.
+    league.load_roster_week(league.current_week)
 
     return league
 

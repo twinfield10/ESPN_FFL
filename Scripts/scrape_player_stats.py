@@ -583,22 +583,24 @@ def extract_player_stats(
     return df
 
 
-def current_matchup_period(league: League) -> int:
-    """The matchup period in progress, which bounds every week loop over box scores.
+def current_scoring_week(league: League) -> int:
+    """The scoring week in progress, which bounds every week loop over box scores.
 
-    League 521152 runs weeks 15 and 17 as their own periods, which ESPN's
-    ``week_to_matchup_period`` does not say.
+    **A scoring week, not a matchup period.** ``League.box_scores(n)`` and
+    ``load_roster_week(n)`` both read ``n`` as a scoring week and find the period
+    themselves. The loops used to walk matchup periods instead, which is the same
+    number until a period spans two weeks: Winfield_Football's playoff periods are
+    14 = weeks 14-15 and 15 = weeks 16-17, so in week 16 the loop stopped at 15 and the
+    week being played was never fetched. A ``league_id == 521152`` special case
+    patched weeks 15 and 17 and missed 16 (docs/plans/04-matchup-periods.md).
 
     Args:
         league: A fetched ESPN ``League``.
 
     Returns:
-        int: The current matchup period.
+        int: The current scoring week, at least 1.
     """
-    period = league.settings.week_to_matchup_period[league.current_week]
-    if league.league_id == 521152 and league.current_week in [15, 17]:
-        period = league.current_week
-    return period
+    return max(int(league.current_week or 0), 1)
 
 
 def get_ply_stats_by_matchup(
@@ -620,9 +622,10 @@ def get_ply_stats_by_matchup(
         year (int): Year of the league
         swid (str): User credential
         espn_s2 (str): User credential
-        weeks (Sequence[int], optional): Matchup periods to fetch. None fetches every
-            one from 1 to the current period, which is the full rebuild and grows each
-            week. The intraday re-blend passes the current period alone
+        weeks (Sequence[int], optional): Scoring weeks to fetch. None fetches every
+            one from 1 to the current week, which is the full rebuild and grows each
+            week; two weeks of one matchup period are two entries. The intraday
+            re-blend passes the current week alone
             (docs/plans/56-intraday-reblend.md): a current-week blend needs no earlier
             week's rows, and ESPN is 93% of a rebuild's time.
         league (League, optional): An already-fetched league, so the caller's fetch
@@ -632,7 +635,7 @@ def get_ply_stats_by_matchup(
         pd.DataFrame: Historical player stats dataframe
 
     Raises:
-        ValueError: A requested week is outside 1 to the current matchup period.
+        ValueError: A requested week is outside 1 to the current scoring week.
     """
     # Deferred: Scripts.scoring imports this module, so a top-level import cycles.
     from Scripts.scoring import get_scoring_table
@@ -650,19 +653,18 @@ def get_ply_stats_by_matchup(
     # Instantiate data frame
     df = pd.DataFrame()
 
-    # Loop through each week that has happened
-    current_period = current_matchup_period(league)
+    # Loop through each scoring week that has happened
+    current = current_scoring_week(league)
 
-    print(f"Current Week: {league.current_week}")
-    print(f"Current Matchup Period: {current_period}")
+    print(f"Current Week: {current}")
 
-    periods = range(1, current_period + 1) if weeks is None else [int(w) for w in weeks]
-    outside = [w for w in periods if not 1 <= w <= current_period]
+    wanted = range(1, current + 1) if weeks is None else [int(w) for w in weeks]
+    outside = [w for w in wanted if not 1 <= w <= current]
     if outside:
-        raise ValueError(f"weeks {outside} are outside 1..{current_period}, the matchup "
-                         f"periods ESPN has box scores for")
+        raise ValueError(f"weeks {outside} are outside 1..{current}, the scoring "
+                         f"weeks ESPN has box scores for")
 
-    for week in (w - 1 for w in periods):
+    for week in (w - 1 for w in wanted):
         league.load_roster_week(week + 1)
         box_scores = league.box_scores(week + 1)
 
@@ -675,12 +677,12 @@ def get_ply_stats_by_matchup(
 
             # Get stats for home team
             df_home_team = extract_player_stats(
-                matchup.home_team, matchup.home_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current_period
+                matchup.home_team, matchup.home_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current
             )
 
             # Get stats for away team
             df_away_team = extract_player_stats(
-                matchup.away_team, matchup.away_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current_period
+                matchup.away_team, matchup.away_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current
             )
 
             # Append to week data frame
@@ -709,7 +711,7 @@ def get_free_agent_stats(
     
     fas = build_fa_market()
 
-    fa_df = extract_player_stats(None, fas, week=league.currentMatchupPeriod)
+    fa_df = extract_player_stats(None, fas, week=league.current_week)
 
     return fa_df
 
