@@ -760,7 +760,10 @@ def write_to_google(df_dict, league_name, primary_owner):
 # Shadows the builtin `all` for every line below this one, so code down here
 # reaches for `any(...)` instead. The name is the documented interface
 # (`p.run(p.all)`), so the builtin is the one that gives way.
-all = ['GOP_Degenerates', 'Knights_FFL', 'John_PC_League', 'John_ATL_League', "12 Dudes one Cup", 'Washed_Up_Fijians'] #, 'Winfield_Football'
+# Winfield_Football was commented out of this list. Its two-week playoff periods
+# broke the store (docs/plans/04-matchup-periods.md); fixed and published cleanly
+# 2026-12-08.
+all = ['GOP_Degenerates', 'Knights_FFL', 'John_PC_League', 'John_ATL_League', "12 Dudes one Cup", 'Washed_Up_Fijians', 'Winfield_Football']
 john = ['John_PC_League', 'John_ATL_League']
 tommy = ['Winfield_Football', 'Knights_FFL', 'GOP_Degenerates']
 will = ["12 Dudes one Cup"]

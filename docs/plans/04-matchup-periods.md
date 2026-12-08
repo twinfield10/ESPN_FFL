@@ -1,11 +1,11 @@
 # 04 — Multi-week matchup periods
 
-**Status:** IN PROGRESS
+**Status:** COMPLETE
 
-**Priority:** High in December · **Effort:** Small · **Where it stands:** Built 2026-12-08,
-the week Jeffs_League and Winfield_Football started their playoffs. **Owed:** one
-`--rebuild-history` of Winfield_Football's `team_stats` on the mini, because the nightly
-re-derives only the current season and every earlier one carries the old defect.
+**Priority:** High in December · **Effort:** Small · **Where it stands:** Complete
+2026-12-08, the week Jeffs_League and Winfield_Football started their playoffs. Shipped
+in PR #122. Winfield_Football's history is rebuilt, and the league is back in the
+Sheet's `all` cohort.
 
 ## Problem
 
@@ -90,9 +90,13 @@ season.
   0% for the final and the title, and the two winners 100% for the final.
 - `tests/test_playoff_periods.py`, `tests/test_week_frame.py`.
 
-## Owed
+## Closed out (2026-12-08)
 
 - `python -m Scripts.refresh --league Winfield_Football --what team_stats
-  --rebuild-history` on the mini, once. It fixes 2019–2025. Then re-check
-  Winfield_Football in the Sheet's `all` cohort, which is commented out in
-  `populateGoogleSheet.py`, possibly because of this.
+  --rebuild-history` was run on the mini from the merged code (66.7 s, 2016–2026).
+  Each season from 2019 to 2025 now has all 17 weeks and 12 playoff rows: two two-week
+  semifinals and a two-week final, each decided once on its two-week total. The 2025
+  title reads Chaille 273.72–267.46, as ESPN has it. 2016–2018 come from ESPN's older
+  pre-2019 path (`get_stats_by_week`), unchanged at 15 weeks.
+- Winfield_Football is back in `populateGoogleSheet.all`. A one-league publish from the
+  2026-12-08 store succeeded (`{'Winfield_Football': 'ok'}`).
