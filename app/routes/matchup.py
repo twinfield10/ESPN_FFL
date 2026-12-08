@@ -116,9 +116,13 @@ identities = list(rostered.select(["team_owner", "team_name"]).unique().iter_row
 # about the league.
 fixture_rows = fixtures.select(
     ["team_owner", "team_name", "opp_owner", "opp_name"]
-    + [c for c in sim.ADJUSTMENT_COLUMNS if c in fixtures.columns]).to_dicts()
+    + [c for c in sim.ADJUSTMENT_COLUMNS + sim.CARRIED_COLUMNS
+       if c in fixtures.columns]).to_dicts()
 pairs, identity_notes = sim.opponent_map(fixture_rows, identities)
 adjusted = sim.adjustments(fixture_rows, identities)
+# Points from the earlier weeks of a two-week playoff round: banked, so they ride with
+# the adjustment -- in the total, out of the spread. See `matchup_sim.carried`.
+carried_in = sim.carried(fixture_rows, identities)
 owners = [o for o in session.team_owners(week_rows) if o in pairs]
 
 if not owners:
@@ -156,7 +160,7 @@ for name in (owner, opponent):
     current, _ = lu.current_lineup(rows, points_col)
     lineups_by_owner[name] = (rows, current)
     sides[name] = sim.side(name, current, points_col, fitted,
-                           adjustment=adjusted.get(name, 0.0))
+                           adjustment=adjusted.get(name, 0.0) + carried_in.get(name, 0.0))
 
 home, away = sides[owner], sides[opponent]
 result = sim.outcome(home, away)
@@ -185,12 +189,18 @@ else:
 # out loud rather than folded in silently, because a total 50 points from where the
 # players put it looks like a bug until you know why.
 for adjusted_side in (home, away):
-    if adjusted_side.adjustment:
+    if adjusted.get(adjusted_side.owner):
         st.caption(
             f"⚖️ **{adjusted_side.owner}** carries a commissioner point adjustment "
-            f"of **{adjusted_side.adjustment:+.1f}**, which is in the total above "
+            f"of **{adjusted[adjusted_side.owner]:+.1f}**, which is in the total above "
             f"and in the margin. ESPN counts it in the score it publishes, so this "
             f"is the number the standings will record.")
+if carried_in:
+    st.caption(
+        "🗓️ A two-week matchup: the totals above include the points already scored in "
+        "its earlier week — "
+        + ", ".join(f"**{n}** {carried_in.get(n, 0.0):.1f}" for n in (owner, opponent))
+        + " — which are banked, so they move the margin and not the spread.")
 
 note = sim.gate_note(fitted)
 (st.caption if note["kind"] == "ok" else st.warning)(note["text"])
@@ -297,7 +307,8 @@ weekly.render_matchup(
 lineup_totals = {name: sides[name].projected - sides[name].adjustment
                  for name in (owner, opponent)}
 reconciliation = "".join(
-    f" Add **{owner_name}**'s `{sides[owner_name].adjustment:+.1f}` adjustment and "
+    f" Add **{owner_name}**'s `{sides[owner_name].adjustment:+.1f}` "
+    f"{'carried and adjusted points' if carried_in.get(owner_name) else 'adjustment'} and "
     f"the headline reads **{sides[owner_name].projected:.1f}**."
     for owner_name in (owner, opponent) if sides[owner_name].adjustment)
 st.caption(

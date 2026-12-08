@@ -415,3 +415,25 @@ def test_a_team_on_a_bye_is_read_off_the_opposing_row():
     rows = [{"team_owner": "A", "team_name": "AA", "opp_owner": "B",
              "opp_name": "BB", "adjustment": 0.0, "opp_adjustment": 16.0}]
     assert sim.adjustments(rows, [("A", "AA"), ("B", "BB")]) == {"B": 16.0}
+
+
+# --- carried(): the earlier week of a two-week playoff round ----------------
+
+def test_carried_points_are_read_by_owner_from_both_sides():
+    rows = [{"team_owner": "A", "team_name": "AA", "opp_owner": "B", "opp_name": "BB",
+             "carried_score": 145.5, "opp_carried_score": 90.0}]
+    assert sim.carried(rows, [("A", "AA"), ("B", "BB")]) == {"A": 145.5, "B": 90.0}
+
+
+def test_a_one_week_matchup_carries_nothing():
+    """Every regular season, and every store built before the column."""
+    assert sim.carried(_fixtures(A=-50.0), [("A", "AA"), ("B", "BB")]) == {}
+
+
+def test_carried_points_decide_a_two_week_round_without_widening_it():
+    """60 up after week 14 and 20 worse in week 15 is still the favourite."""
+    plain = sim.side("A", [starter(points=100.0 / 9)] * 9, fitted=MODEL)
+    ahead = sim.side("A", [starter(points=100.0 / 9)] * 9, fitted=MODEL, adjustment=60.0)
+    behind = sim.side("B", [starter(points=120.0 / 9)] * 9, fitted=MODEL, adjustment=0.0)
+    assert ahead.sd == pytest.approx(plain.sd)
+    assert sim.outcome(plain, behind).win < 0.5 < sim.outcome(ahead, behind).win

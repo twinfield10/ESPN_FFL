@@ -85,7 +85,7 @@ def build_league_frame(
 def build_week_frame(
     league_key_or_name: str, season: int, *, return_league: bool = False
 ):
-    """The current matchup period alone, through the same pipeline.
+    """The current scoring week alone, through the same pipeline.
 
     What the intraday re-blend rebuilds (docs/plans/56-intraday-reblend.md). On
     2026-10-22 a week-7 blend of winfield_football matched the full rebuild's week-7
@@ -99,7 +99,7 @@ def build_week_frame(
         return_league: Also return the ``League`` object.
 
     Returns:
-        pd.DataFrame: ``clean_lineups`` output for the current matchup period only,
+        pd.DataFrame: ``clean_lineups`` output for the current scoring week only,
         rostered players and the free-agent sample. When ``return_league``, a
         ``(frame, league)`` tuple instead.
     """
@@ -113,8 +113,8 @@ def _ingest(league_key_or_name: str, season: int, *, current_week_only: bool):
     Args:
         league_key_or_name: Display name or config key.
         season: Season year.
-        current_week_only: Fetch box scores for the current matchup period alone,
-            rather than every period since week 1.
+        current_week_only: Fetch box scores for the current scoring week alone,
+            rather than every week since week 1.
 
     Returns:
         tuple: ``(clean_lineups output, League)``.
@@ -122,7 +122,7 @@ def _ingest(league_key_or_name: str, season: int, *, current_week_only: bool):
     # Deferred so `compare` does not pay for ESPN imports.
     from Scripts.fetch_utils import fetch_league
     from Scripts.projection_utils import clean_lineups
-    from Scripts.scrape_player_stats import (build_fa_market, current_matchup_period,
+    from Scripts.scrape_player_stats import (build_fa_market, current_scoring_week,
                                              get_ply_stats_by_matchup)
 
     cfg = resolve_league(league_key_or_name)
@@ -134,7 +134,7 @@ def _ingest(league_key_or_name: str, season: int, *, current_week_only: bool):
     # `box_scores` raises KeyError on them -- so a full build starts where it does.
     # The earlier weeks are spliced back in from the frozen copy by Scripts.refresh.
     from Scripts.prior_league import first_week
-    current = current_matchup_period(league)
+    current = current_scoring_week(league)
     start = first_week(cfg, season)
     if current_week_only:
         weeks = [current]

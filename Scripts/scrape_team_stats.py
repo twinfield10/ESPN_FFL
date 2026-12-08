@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 from espn_api.football import League, Team, Player, Matchup
 from typing import Optional, List, Tuple, Dict
-from Scripts.fetch_utils import fetch_league
+from Scripts.fetch_utils import fetch_league, period_weeks
 from Scripts.PseudoMatchup import PseudoMatchup
 from Scripts.analytic_utils import (
     get_weekly_finish,
@@ -58,6 +58,60 @@ def is_playoff_game(league: League, matchup: Matchup, week: int) -> bool:
     # True if it is the first week of the playoffs
     else:
         return True
+
+
+#: ``BoxScore.matchup_type`` for a game in the championship bracket. ESPN also writes
+#: ``WINNERS_CONSOLATION_LADDER`` (third place and below among playoff teams),
+#: ``LOSERS_CONSOLATION_LADDER`` and ``NONE`` (the regular season).
+WINNERS_BRACKET = "WINNERS_BRACKET"
+
+
+def split_period_score(league: League, week: int, team_id: int, total: float,
+                       current_week: int) -> Tuple[float, float, int, bool]:
+    """One team's score for one scoring week of a matchup period, and what it carries in.
+
+    **A matchup period can span two scoring weeks** -- Winfield_Football's playoff
+    rounds are weeks 14-15 and 16-17 -- and ``BoxScore.home_score`` is then the period
+    total: ``box_scores(14)`` and ``box_scores(15)`` both serve 271.76, against week
+    lineups of 145.50 and 126.26 (2025, measured 2026-12-08). Stored as is, a team
+    would record the round twice, at the full total each time.
+
+    So each scoring week gets its own points, from ESPN's ``pointsByScoringPeriod``
+    (:func:`Scripts.fetch_utils.read_points_by_week`) for a week already over, and as
+    the live total less the earlier weeks for the week in progress -- the per-week
+    split can lag a live total. A commissioner adjustment is the period's, so it lands
+    on the period's last week: summed over the period, the weeks are ESPN's total.
+
+    A one-week period -- every regular season, and every playoff round outside
+    Winfield_Football -- returns ``total`` unchanged.
+
+    Args:
+        league: From :func:`Scripts.fetch_utils.fetch_league`.
+        week: The scoring week.
+        team_id: ESPN team id.
+        total: The box score's score for this team, which is the period's.
+        current_week: The scoring week in progress.
+
+    Returns:
+        tuple: ``(week_points, carried, matchup_period, period_final)``, where
+        ``carried`` is what the team scored in the period's earlier weeks and
+        ``period_final`` is whether ``week`` is the period's last.
+    """
+    weeks = period_weeks(league, week)
+    period = int((getattr(league.settings, "week_to_matchup_period", None) or {})
+                 .get(week, week))
+    final = week == weeks[-1]
+    if len(weeks) == 1:
+        return float(total), 0.0, period, True
+    by_week = getattr(league, "points_by_week", None) or {}
+    adjustment = float((getattr(league, "point_adjustments", None) or {})
+                       .get((period, team_id), 0.0))
+    carried = sum(by_week.get((w, team_id), 0.0) for w in weeks if w < week)
+    if week < current_week and (week, team_id) in by_week:
+        points = by_week[(week, team_id)] + (adjustment if final else 0.0)
+    else:
+        points = float(total) - carried - (0.0 if final else adjustment)
+    return round(points, 2), round(carried, 2), period, final
 
 
 def get_stats_by_week(
@@ -225,9 +279,12 @@ def get_stats_by_matchup(
     # Instantiate data frame
     df = pd.DataFrame()
 
-    # Loop through each week that has happened
-    current_matchup_period = league.settings.week_to_matchup_period[league.current_week]
-    for week in range(first_week - 1, current_matchup_period):
+    # Loop through each *scoring week* that has happened, through the one in progress.
+    # `box_scores` takes a scoring week and finds its period itself; this used to walk
+    # periods, which in Winfield_Football's two-week playoff rounds fetched week 15
+    # in place of period 15 and never reached weeks 16-17. See `split_period_score`.
+    current_week = max(int(league.current_week or 0), 1)
+    for week in range(first_week - 1, current_week):
         try:
             box_scores = league.box_scores(week + 1)
         except KeyError as e:
@@ -254,25 +311,38 @@ def get_stats_by_matchup(
             df_week.loc[i * 2, "team_owner"] = matchup.home_team.owner
             df_week.loc[i * 2, "team_name"] = matchup.home_team.team_name
             df_week.loc[i * 2, "team_division"] = matchup.home_team.division_name
-            df_week.loc[i * 2, "team_score"] = matchup.home_score
+            mine = split_period_score(league, week + 1, matchup.home_team.team_id,
+                                      matchup.home_score, current_week)
+            theirs = split_period_score(league, week + 1, matchup.away_team.team_id,
+                                        matchup.away_score, current_week)
+            period = mine[2]
+            df_week.loc[i * 2, "matchup_period"] = period
+            df_week.loc[i * 2, "period_final"] = mine[3]
+            df_week.loc[i * 2, "team_score"] = mine[0]
+            df_week.loc[i * 2, "carried_score"] = mine[1]
             df_week.loc[i * 2, "opp_owner"] = matchup.away_team.owner
             df_week.loc[i * 2, "opp_name"] = matchup.away_team.team_name
             df_week.loc[i * 2, "opp_division"] = matchup.away_team.division_name
-            df_week.loc[i * 2, "opp_score"] = matchup.away_score
+            df_week.loc[i * 2, "opp_score"] = theirs[0]
+            df_week.loc[i * 2, "opp_carried_score"] = theirs[1]
+            # Keyed by matchup period, as ESPN keys it -- this used to look up the
+            # scoring week, the same number until a period spans two weeks.
             df_week.loc[i * 2, "adjustment"] = adjustments.get(
-                (week + 1, matchup.home_team.team_id), 0.0)
+                (period, matchup.home_team.team_id), 0.0)
             df_week.loc[i * 2, "opp_adjustment"] = adjustments.get(
-                (week + 1, matchup.away_team.team_id), 0.0)
+                (period, matchup.away_team.team_id), 0.0)
             df_week.loc[i * 2, "is_regular_season"] = (
-                week < league.settings.reg_season_count
+                period <= league.settings.reg_season_count
             )
-            df_week.loc[i * 2, "is_playoff"] = is_playoff_game(
-                league, matchup, week + 1
-            )
+            # ESPN's own bracket label, rather than `is_playoff_game`'s reconstruction
+            # from standings and outcomes, which index by period and misread a
+            # two-week round.
+            df_week.loc[i * 2, "matchup_type"] = matchup.matchup_type
+            df_week.loc[i * 2, "is_playoff"] = matchup.matchup_type == WINNERS_BRACKET
 
             home_lineup = matchup.home_lineup
             df_week.loc[i * 2, "weekly_finish"] = get_weekly_finish(
-                league, matchup.home_team, week + 1
+                league, matchup.home_team, period  # `Team.scores` is per period
             )
             df_week.loc[i * 2, "lineup_efficiency"] = get_lineup_efficiency(
                 league, home_lineup
@@ -317,25 +387,38 @@ def get_stats_by_matchup(
             df_week.loc[i * 2 + 1, "team_owner"] = matchup.away_team.owner
             df_week.loc[i * 2 + 1, "team_name"] = matchup.away_team.team_name
             df_week.loc[i * 2 + 1, "team_division"] = matchup.away_team.division_name
-            df_week.loc[i * 2 + 1, "team_score"] = matchup.away_score
+            mine = split_period_score(league, week + 1, matchup.away_team.team_id,
+                                      matchup.away_score, current_week)
+            theirs = split_period_score(league, week + 1, matchup.home_team.team_id,
+                                        matchup.home_score, current_week)
+            period = mine[2]
+            df_week.loc[i * 2 + 1, "matchup_period"] = period
+            df_week.loc[i * 2 + 1, "period_final"] = mine[3]
+            df_week.loc[i * 2 + 1, "team_score"] = mine[0]
+            df_week.loc[i * 2 + 1, "carried_score"] = mine[1]
             df_week.loc[i * 2 + 1, "opp_owner"] = matchup.home_team.owner
             df_week.loc[i * 2 + 1, "opp_name"] = matchup.home_team.team_name
             df_week.loc[i * 2 + 1, "opp_division"] = matchup.home_team.division_name
-            df_week.loc[i * 2 + 1, "opp_score"] = matchup.home_score
+            df_week.loc[i * 2 + 1, "opp_score"] = theirs[0]
+            df_week.loc[i * 2 + 1, "opp_carried_score"] = theirs[1]
+            # Keyed by matchup period, as ESPN keys it -- this used to look up the
+            # scoring week, the same number until a period spans two weeks.
             df_week.loc[i * 2 + 1, "adjustment"] = adjustments.get(
-                (week + 1, matchup.away_team.team_id), 0.0)
+                (period, matchup.away_team.team_id), 0.0)
             df_week.loc[i * 2 + 1, "opp_adjustment"] = adjustments.get(
-                (week + 1, matchup.home_team.team_id), 0.0)
+                (period, matchup.home_team.team_id), 0.0)
             df_week.loc[i * 2 + 1, "is_regular_season"] = (
-                week < league.settings.reg_season_count
+                period <= league.settings.reg_season_count
             )
-            df_week.loc[i * 2 + 1, "is_playoff"] = is_playoff_game(
-                league, matchup, week + 1
-            )
+            # ESPN's own bracket label, rather than `is_playoff_game`'s reconstruction
+            # from standings and outcomes, which index by period and misread a
+            # two-week round.
+            df_week.loc[i * 2 + 1, "matchup_type"] = matchup.matchup_type
+            df_week.loc[i * 2 + 1, "is_playoff"] = matchup.matchup_type == WINNERS_BRACKET
 
             away_lineup = matchup.away_lineup
             df_week.loc[i * 2 + 1, "weekly_finish"] = get_weekly_finish(
-                league, matchup.away_team, week + 1
+                league, matchup.away_team, period  # `Team.scores` is per period
             )
             df_week.loc[i * 2 + 1, "lineup_efficiency"] = get_lineup_efficiency(
                 league, away_lineup
@@ -383,17 +466,34 @@ def get_stats_by_matchup(
     df["score_dif"] = df["team_score"] - df["opp_score"]
     df["team_projection"] = df["team_score"] - df["team_projection_beat"]
 
-    # Calculated fields
-    def calculate_outcome(s):
-        if s.score_dif > 0:
+    # A matchup is decided over its whole period. Frozen weeks from a replaced league
+    # predate these columns, and every period was one week long then.
+    for col, fill in (("carried_score", 0.0), ("opp_carried_score", 0.0),
+                      ("period_final", True)):
+        if col not in df.columns:
+            df[col] = fill
+        df[col] = df[col].fillna(fill)
+    if "matchup_period" not in df.columns:
+        df["matchup_period"] = df["week"]
+    df["matchup_period"] = df["matchup_period"].fillna(df["week"])
+    df["period_final"] = df["period_final"].astype(bool)
+    period_dif = ((df["carried_score"] + df["team_score"])
+                  - (df["opp_carried_score"] + df["opp_score"]))
+
+    def calculate_outcome(dif, final):
+        # The first week of a two-week round has no result yet: recording one would
+        # count the round twice in every win total below.
+        if not final:
+            return None
+        if dif > 0:
             return "win"
-        elif s.score_dif < 0:
+        elif dif < 0:
             return "lose"
         else:
             return "tie"
 
-    df["outcome"] = df.apply(calculate_outcome, axis=1)
-    df["is_meaningful_game"] = df.is_regular_season | df.is_playoff
+    df["outcome"] = [calculate_outcome(d, f) for d, f in zip(period_dif, df["period_final"])]
+    df["is_meaningful_game"] = (df.is_regular_season | df.is_playoff) & df.period_final
 
     # More calculated fields
     df.sort_values(["team_owner", "week"], inplace=True)

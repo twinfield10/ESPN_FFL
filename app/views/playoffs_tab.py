@@ -120,8 +120,11 @@ def render_odds(selection: session.Selection, settings: dict) -> None:
     st.dataframe(_styled_odds(frame, selection.my_owner), width="content", hide_index=True,
                  placeholder="", lazy=False, column_config=odds_config(frame))
     st.caption(
-        f"{n:,} simulations of weeks {through + 1}–{regular} and the bracket, seeded by "
-        f"the league's own rules. Each manager starts the best lineup by FantasyPros' "
+        (f"{n:,} simulations of weeks {through + 1}–{regular} and the bracket, seeded by "
+         f"the league's own rules. " if regular is None or through < int(regular) else
+         f"{n:,} simulations of the bracket still to play. Playoff weeks already over "
+         f"count as they finished, so a team knocked out reads 0%. ")
+        + f"Each manager starts the best lineup by FantasyPros' "
         f"rest-of-season ranking; each starter scores around this week's projection — "
         f"which beat the season average at every horizon on 2026's results — with the "
         f"Matchup tab's calibrated spread. Byes and ESPN's in/out status are honoured; "
@@ -199,8 +202,16 @@ def slot_label(slot: po.Slot, names: Dict[int, str], prev_round: str) -> str:
     return f"Winner of {prev_round} {slot.winner_of + 1}"
 
 
-def bracket_rows(seeds: pl.DataFrame, settings: dict) -> List[dict]:
+def bracket_rows(seeds: pl.DataFrame, settings: dict,
+                 results: Optional[List[List[dict]]] = None) -> List[dict]:
     """Every bracket game as display text, round by round.
+
+    Args:
+        seeds: :func:`Scripts.playoffs.seed`.
+        settings: ``meta["playoff_settings"]``.
+        results: :func:`Scripts.playoffs.bracket_results`, once the playoffs have
+            started. A slot whose feeding game is decided then names the team that
+            won it, and a round under way carries each side's score.
 
     Returns:
         list: ``{round, name, weeks, game, high, low}`` dicts in bracket order.
@@ -208,16 +219,28 @@ def bracket_rows(seeds: pl.DataFrame, settings: dict) -> List[dict]:
     n = int(settings.get("playoff_team_count") or 0)
     rounds = po.bracket(n)
     names = {int(r["seed"]): r["team"] for r in seeds.iter_rows(named=True)}
+    seed_of = {team: s for s, team in names.items()}
     labels = po.round_names(len(rounds))
     weeks = po.round_weeks(settings, len(rounds))
     out = []
     for r, games in enumerate(rounds):
         prev = _singular(labels[r - 1]) if r else ""
         for g in games:
+            res = results[r][g.index] if results and r < len(results) else {}
+            sides = []
+            for slot, key in ((g.high, "high"), (g.low, "low")):
+                team = res.get(key)
+                label = (f"({seed_of.get(team, '?')}) {team}" if team is not None
+                         else slot_label(slot, names, prev))
+                score = res.get(f"{key}_score")
+                if score is not None:
+                    label += f" · {score:.1f}"
+                if team is not None and res.get("winner") == team:
+                    label += " ✓"
+                sides.append(label)
             out.append({
                 "round": r + 1, "name": labels[r], "weeks": weeks[r], "game": g.index + 1,
-                "high": slot_label(g.high, names, prev),
-                "low": slot_label(g.low, names, prev),
+                "high": sides[0], "low": sides[1],
             })
     return out
 
@@ -232,9 +255,10 @@ def _weeks_text(weeks: List[int]) -> str:
     return f"Week {weeks[0]}" if len(weeks) == 1 else f"Weeks {weeks[0]}–{weeks[-1]}"
 
 
-def render_bracket(seeds: pl.DataFrame, settings: dict, owner: Optional[str]) -> None:
+def render_bracket(seeds: pl.DataFrame, settings: dict, owner: Optional[str],
+                   results: Optional[List[List[dict]]] = None) -> None:
     """One column per round; byes listed above the first."""
-    rows = bracket_rows(seeds, settings)
+    rows = bracket_rows(seeds, settings, results)
     if not rows:
         st.info("This league's settings have fewer than two playoff teams.")
         return
@@ -253,7 +277,8 @@ def render_bracket(seeds: pl.DataFrame, settings: dict, owner: Optional[str]) ->
             for g in games:
                 with st.container(border=True):
                     for side in (g["high"], g["low"]):
-                        mine = owner is not None and side.endswith(f") {owner}")
+                        mine = owner is not None and (
+                            side.endswith(f") {owner}") or f") {owner} · " in side)
                         st.markdown(f"**{side}**" if mine else side)
 
 
@@ -289,9 +314,11 @@ def render_playoffs(selection: session.Selection) -> None:
     rule = po.TIEBREAK_LABELS.get(settings.get("seeding_rule"), settings.get("seeding_rule"))
     multi_div = seeds["division"].n_unique() > 1
     regular = settings.get("regular_season_periods")
+    over = regular is not None and through >= int(regular)
     st.caption(
-        f"If the season ended after week {through} of {regular}. "
-        f"{n} of {len(divisions)} teams make it"
+        (f"Final regular-season seeds, after week {through}. " if over
+         else f"If the season ended after week {through} of {regular}. ")
+        + f"{n} of {len(divisions)} teams make it"
         + (f", top {po.byes(n)} on a bye" if po.byes(n) else "")
         + f". Tiebreaker: {rule.lower()}"
         + (", with division winners (★) seeded first" if multi_div else "")
@@ -309,5 +336,16 @@ def render_playoffs(selection: session.Selection) -> None:
     render_odds(selection, settings)
 
     st.subheader("Bracket")
-    st.caption("If the season ended today.")
-    render_bracket(seeds, settings, selection.my_owner)
+    results = None
+    if over:
+        current_week = int((selection.meta or {}).get("current_week") or 0)
+        rounds = po.bracket(n)
+        by_seed = {int(r["seed"]): r["team"] for r in seeds.iter_rows(named=True)}
+        results = po.bracket_results(rounds, po.round_weeks(settings, len(rounds)),
+                                     by_seed, po.week_scores(team_stats, selection.season),
+                                     current_week)
+        st.caption("Scores as of the last nightly build; a two-week round is the sum of "
+                   "both weeks, and names its winner (✓) once the second is over.")
+    else:
+        st.caption("If the season ended today.")
+    render_bracket(seeds, settings, selection.my_owner, results)

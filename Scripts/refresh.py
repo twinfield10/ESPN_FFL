@@ -124,7 +124,7 @@ def _log(msg: str) -> None:
 
 
 def _weeks_from(segment, cfg: Dict, season: int) -> Optional[List[int]]:
-    """Matchup periods to fetch for a whole-season artifact.
+    """Scoring weeks to fetch for a whole-season artifact.
 
     Args:
         segment: The league's :class:`Scripts.prior_league.PriorSegment`, or None.
@@ -132,16 +132,16 @@ def _weeks_from(segment, cfg: Dict, season: int) -> Optional[List[int]]:
         season: Season being built.
 
     Returns:
-        list | None: None, meaning "every period", for an ordinary league.
+        list | None: None, meaning "every week", for an ordinary league.
     """
     if segment is None:
         return None
     from Scripts.fetch_utils import fetch_league
-    from Scripts.scrape_player_stats import current_matchup_period
+    from Scripts.scrape_player_stats import current_scoring_week
 
     league = fetch_league(league_id=cfg["ID"], year=season, swid=cfg["SWID"],
                           espn_s2=cfg["ESPN_S2"])
-    current = current_matchup_period(league)
+    current = current_scoring_week(league)
     return list(range(min(segment.first_week, current), current + 1))
 
 

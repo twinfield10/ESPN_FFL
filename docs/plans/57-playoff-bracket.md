@@ -121,6 +121,14 @@ simulated season with `playoffs.order`, and counts. Output per team (artifact
    - a player out this week is back next week, unless he's inactive on IR, in which
      case he's out for the rest of the season.
 
+**During the playoffs (2026-12-08, with [04](04-matchup-periods.md)):** playoff weeks
+already played are held at their actual scores (`played_playoff_weeks`), so a team
+knocked out reads 0% and the first week of Winfield_Football's two-week rounds is
+banked. Before this, the bracket was replayed from scratch every night. Lineups and
+strengths are keyed by **scoring week** (`meta.current_week`) and standings by
+**matchup period**. Once the regular season is over, the bracket shows each round's
+score and winner from `team_stats`.
+
 **Not modelled:** waivers and trades (rosters are frozen), commissioner adjustments in
 future weeks, and correlation between players.
 

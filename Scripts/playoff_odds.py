@@ -221,7 +221,8 @@ def team_strengths(values: pl.DataFrame, slots: Dict[str, int], weeks: Sequence[
 def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
              strengths: Dict[Tuple[str, int], Strength], settings: Dict[str, Any],
              n: int = N_SIMS, seed: int = DEFAULT_SEED,
-             ineligible: Sequence[str] = ()) -> pl.DataFrame:
+             ineligible: Sequence[str] = (),
+             played: Optional[Dict[Tuple[str, int], float]] = None) -> pl.DataFrame:
     """Play out the remaining regular season and the bracket ``n`` times.
 
     Args:
@@ -233,6 +234,10 @@ def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
         n: Simulations.
         seed: RNG seed.
         ineligible: Teams barred from the playoffs; see :func:`Scripts.playoffs.order`.
+        played: ``{(team, scoring_week): points}`` for playoff weeks already over.
+            Each is that number in every simulation, so a round that has been played
+            is decided the way it was, and the first week of a two-week round is
+            banked rather than re-drawn.
 
     Returns:
         pl.DataFrame: One row per team -- ``team_owner``, ``p_seed_<k>`` for each
@@ -251,9 +256,13 @@ def simulate(table: po.Table, fixtures: Sequence[Tuple[int, str, str]],
     barred = set(ineligible)
 
     weeks = sorted({w for w, _, _ in fixtures} | {w for r in round_weeks for w in r})
+    played = played or {}
     draws: Dict[Tuple[str, int], np.ndarray] = {}
     for team in table.teams:
         for w in weeks:
+            if (team, w) in played:
+                draws[(team, w)] = np.full(n, float(played[(team, w)]))
+                continue
             s = strengths.get((team, w))
             draws[(team, w)] = (rng.normal(s.mu, s.sd, n) if s is not None and s.sd > 0
                                 else np.full(n, s.mu if s is not None else 0.0))
@@ -355,6 +364,37 @@ def _summarise(table, seeds, divs, finals, titles, opponents, wins, losses, ties
 
 # --- from the store -----------------------------------------------------------------
 
+def played_playoff_weeks(team_stats: pl.DataFrame, season: int, regular: int,
+                         current_week: int) -> Dict[Tuple[str, int], float]:
+    """Every team's actual points in each playoff scoring week already over.
+
+    **Without this the bracket is replayed from scratch every night of the playoffs**,
+    so a team knocked out in week 14 still carries title odds in week 15. Read per
+    scoring week, which ``team_stats`` records one row each for, so the first week of
+    Winfield_Football's two-week rounds is banked while the second is still to play.
+
+    Args:
+        team_stats: The ``team_stats`` artifact.
+        season: Season year.
+        regular: Regular-season matchup periods.
+        current_week: The scoring week in progress; it and later are not "over".
+
+    Returns:
+        dict: ``{(team_owner, scoring_week): points}``. Empty before the playoffs.
+    """
+    if team_stats is None or team_stats.is_empty():
+        return {}
+    period = "matchup_period" if "matchup_period" in team_stats.columns else "week"
+    rows = (team_stats
+            .filter((pl.col("year") == season)
+                    & (pl.col(period).cast(pl.Int64) > regular)
+                    & (pl.col("week").cast(pl.Int64) < current_week))
+            .select(pl.col("team_owner"), pl.col("week").cast(pl.Int64),
+                    pl.col("team_score").cast(pl.Float64)))
+    return {(t, int(w)): float(p) for t, w, p in rows.iter_rows() if p is not None}
+
+
+
 def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: int,
           ros_frame=None, byes: Optional[Dict[str, int]] = None, model: Optional[dict] = None,
           n: int = N_SIMS, seed: int = DEFAULT_SEED) -> pl.DataFrame:
@@ -389,8 +429,12 @@ def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: i
         model = weekly.load()
 
     regular = int(settings["regular_season_periods"])
-    current = int(meta.get("current_matchup_period") or meta.get("current_week") or 1)
-    through = max(0, min(current - 1, regular))
+    # Two clocks, which agree until a matchup period spans two scoring weeks
+    # (Winfield_Football's playoff rounds). Standings count completed *periods*;
+    # lineups, strengths and the bracket's weeks are *scoring weeks*.
+    period = int(meta.get("current_matchup_period") or meta.get("current_week") or 1)
+    current = int(meta.get("current_week") or period)
+    through = max(0, min(period - 1, regular))
 
     games = po.games_from_team_stats(team_stats, season, through_week=through)
     divisions = po.divisions_from_team_stats(team_stats, season)
@@ -399,7 +443,8 @@ def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: i
                 if through < int(w) <= regular and a in divisions and b in divisions]
 
     playoff_weeks = [w for _, ws in settings.get("playoff_periods") or [] for w in ws]
-    weeks = sorted({w for w, _, _ in fixtures} | set(playoff_weeks))
+    played = played_playoff_weeks(team_stats, season, regular, current)
+    weeks = sorted({w for w, _, _ in fixtures} | {w for w in playoff_weeks if w >= current})
     # Free agents are excluded: their rows carry their position as a slot, which
     # slot_counts would read as a team starting twenty quarterbacks.
     week_frame = lineups.filter((pl.col("week") == current)
@@ -409,7 +454,7 @@ def build(lineups: pl.DataFrame, team_stats: pl.DataFrame, meta: dict, season: i
     strengths = team_strengths(values, slots, weeks, current, byes or {}, model)
 
     odds = simulate(table, fixtures, strengths, settings, n=n, seed=seed,
-                    ineligible=meta.get("playoff_ineligible") or ())
+                    ineligible=meta.get("playoff_ineligible") or (), played=played)
     reg_weeks = sorted({w for w, _, _ in fixtures})
     per_week = {t: (np.mean([strengths[(t, w)].mu for w in reg_weeks]) if reg_weeks else None)
                 for t in table.teams}
