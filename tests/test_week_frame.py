@@ -114,3 +114,46 @@ def test_build_week_frame_asks_for_the_current_week_only(ingest):
 def test_build_league_frame_still_asks_for_every_week(ingest):
     eq.build_league_frame("x", 2026)
     assert ingest == [None]
+
+
+# --- a bye is one side, not no sides ------------------------------------------
+
+def _bye_league(monkeypatch):
+    """Week 1: one game, and one team on a bye as ESPN serves it (no away side)."""
+    from types import SimpleNamespace
+
+    from espn_api.football import Team
+
+    def team(owner):
+        made = Team.__new__(Team)
+        made.owner = owner
+        return made
+
+    box = lambda home, away: SimpleNamespace(        # noqa: E731 - one line, two uses
+        home_team=home, home_lineup=[home.owner],
+        away_team=away, away_lineup=[away.owner] if away else [])
+    lg = FakeLeague(current_week=1)
+    lg.box_scores = lambda week: [box(team("Top Seed"), None),
+                                  box(team("A"), team("B"))]
+    monkeypatch.setattr(
+        sps, "extract_player_stats",
+        lambda team, lineup, week, **kw: pd.DataFrame(
+            [{"team_owner": team.owner, "player_name": p, "week": week}
+             for p in lineup]))
+    return lg
+
+
+def test_a_team_on_a_bye_keeps_its_roster(league, monkeypatch):
+    """Skipping the matchup left the top seed with no roster for the week."""
+    lg = _bye_league(monkeypatch)
+    monkeypatch.setattr(sps, "scored_columns", lambda scores: [])
+    out = sps.get_ply_stats_by_matchup(1, 2026, "s", "e", league=lg)
+    assert out["team_owner"].tolist() == ["Top Seed", "A", "B"]
+
+
+def test_the_live_patch_covers_a_team_on_a_bye(monkeypatch):
+    """The live job has its own box-score loop, and had its own copy of the skip."""
+    from Scripts import live
+
+    out = live.week_box_scores(_bye_league(monkeypatch), 1, [])
+    assert out["team_owner"].tolist() == ["Top Seed", "A", "B"]

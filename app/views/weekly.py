@@ -423,7 +423,8 @@ def render_lineup(rows: Sequence[dict], info: Sequence[ltab.Col],
 def render_matchup(rows: Sequence[ltab.SlotRow], info: Sequence[ltab.Col],
                    points: Sequence[ltab.Col], *, home_label: str,
                    away_label: str,
-                   scales: Optional[Mapping[str, ltab.PointsScale]] = None) -> None:
+                   scales: Optional[Mapping[str, ltab.PointsScale]] = None,
+                   bye: bool = False) -> None:
     """Draw both lineups as one mirrored table.
 
     Args:
@@ -435,9 +436,10 @@ def render_matchup(rows: Sequence[ltab.SlotRow], info: Sequence[ltab.Col],
         scales: From :func:`lineup_table.points_scales`, on the unfiltered
             league-week. One set for both halves, so a receiver reads the same colour
             whichever side of the table he is on.
+        bye: The right side is nobody -- see :func:`lineup_table.matchup_html`.
     """
     st.html(ltab.matchup_html(rows, info, points, home_label=home_label,
-                              away_label=away_label, scales=scales))
+                              away_label=away_label, scales=scales, bye=bye))
 
 
 #: How each upgrade severity announces itself: the callout, and the icon.

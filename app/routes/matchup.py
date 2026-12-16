@@ -123,7 +123,9 @@ adjusted = sim.adjustments(fixture_rows, identities)
 # Points from the earlier weeks of a two-week playoff round: banked, so they ride with
 # the adjustment -- in the total, out of the spread. See `matchup_sim.carried`.
 carried_in = sim.carried(fixture_rows, identities)
-owners = [o for o in session.team_owners(week_rows) if o in pairs]
+# A playoff bye: a roster and no game. Drawn as a matchup against nobody.
+byes = sim.on_bye(fixture_rows, identities)
+owners = [o for o in session.team_owners(week_rows) if o in pairs or o in byes]
 
 if not owners:
     st.warning(
@@ -137,12 +139,12 @@ default_owner = selection.my_owner if selection.my_owner in owners else owners[0
 picker = st.columns([2, 4], vertical_alignment="bottom")
 owner = picker[0].selectbox(
     "Team", owners, index=owners.index(default_owner), key="matchup_owner")
-opponent = pairs.get(owner)
+bye = owner in byes
+opponent = sim.BYE_OPPONENT if bye else pairs.get(owner)
 
-if not opponent or opponent not in set(rostered["team_owner"].to_list()):
+if not bye and opponent not in set(rostered["team_owner"].to_list()):
     st.info(f"**{owner}** has no opponent with a stored roster in week "
-            f"{selection.week} — a bye, or a name the two artifacts spell "
-            f"differently.")
+            f"{selection.week} — a name the two artifacts spell differently.")
     st.stop()
 
 picker[1].caption(f"**{owner}** vs **{opponent}** · week {selection.week}")
@@ -163,7 +165,8 @@ for name in (owner, opponent):
                            adjustment=adjusted.get(name, 0.0) + carried_in.get(name, 0.0))
 
 home, away = sides[owner], sides[opponent]
-result = sim.outcome(home, away)
+# Nobody to beat, so no probability and no margin -- not a 100% win.
+result = sim.Outcome(None, 0.0) if bye else sim.outcome(home, away)
 
 # --- the headline ---------------------------------------------------------
 top = st.columns([2, 2, 3])
@@ -172,8 +175,11 @@ top[0].metric(owner, f"{home.projected:.1f}",
                    "where the game is final, our blend where it has not kicked off. "
                    "The spread narrows as games finish, because banked points have "
                    "no uncertainty left.")
-top[1].metric(opponent, f"{away.projected:.1f}")
-if result.win is None:
+top[1].metric(opponent, "—" if bye else f"{away.projected:.1f}")
+if bye:
+    top[2].metric("Win Probability", "—",
+                  help="On a bye this week, so there is no game to win or lose.")
+elif result.win is None:
     top[2].metric("Projected Margin", f"{result.margin:+.1f}",
                   help="No fitted dispersion, so no probability.")
 else:
@@ -195,15 +201,23 @@ for adjusted_side in (home, away):
             f"of **{adjusted[adjusted_side.owner]:+.1f}**, which is in the total above "
             f"and in the margin. ESPN counts it in the score it publishes, so this "
             f"is the number the standings will record.")
-if carried_in:
+if carried_in and not bye:
     st.caption(
         "🗓️ A two-week matchup: the totals above include the points already scored in "
         "its earlier week — "
         + ", ".join(f"**{n}** {carried_in.get(n, 0.0):.1f}" for n in (owner, opponent))
         + " — which are banked, so they move the margin and not the spread.")
 
-note = sim.gate_note(fitted)
-(st.caption if note["kind"] == "ok" else st.warning)(note["text"])
+if not bye:
+    note = sim.gate_note(fitted)
+    (st.caption if note["kind"] == "ok" else st.warning)(note["text"])
+elif home.modelled:
+    low, high = home.band()
+    st.caption(f"**{owner}** is on a bye. 80% of the time this lineup scores between "
+               f"**{low:.0f}** and **{high:.0f}** (σ {home.sd:.1f} over {home.priced} "
+               f"of {home.starters} starters).")
+else:
+    st.caption(f"**{owner}** is on a bye.")
 
 if result.win is not None:
     band_home, band_away = home.band(), away.band()
@@ -262,12 +276,17 @@ with right:
                 f"{row.get(points_col):.1f} projected")
         trouble = trouble or bool(starting)
     if not trouble:
-        st.success("Nobody unavailable is in either starting lineup.", icon="✅")
+        st.success("Nobody unavailable is in "
+                   f"{'the' if bye else 'either'} starting lineup.", icon="✅")
 
 # --- the two lineups ------------------------------------------------------
 st.divider()
 st.subheader("The Matchup, Slot By Slot")
 st.caption(
+    f"**{owner}**'s lineup in ESPN's slot order, with the other half empty for the "
+    f"bye. **ADV** is blank because there is nobody to be ahead of, and **Δ** is our "
+    f"blend against ESPN's own number."
+    if bye else
     f"One table, mirrored: **{owner}** reads outward from the left, **{opponent}** "
     f"outward from the right, and the two meet at the slot they are both filling. "
     f"Rows are in ESPN's slot order — QB, RB, WR, TE, FLEX, OP, DP, D/ST, K — and "
@@ -299,7 +318,7 @@ weekly.render_matchup(
     ltab.pair_by_slot(lineups_by_owner[owner][1], lineups_by_owner[opponent][1],
                       slots),
     info_columns, points_columns, home_label=owner, away_label=opponent,
-    scales=scales)
+    scales=scales, bye=bye)
 # `TOTAL` is the sum of the column above it and nothing else. An adjustment is not a
 # player and has no slot, so folding it into that row would make the table not add
 # up -- it is reconciled in prose instead, which is also how ESPN's own box score
@@ -312,6 +331,9 @@ reconciliation = "".join(
     f"the headline reads **{sides[owner_name].projected:.1f}**."
     for owner_name in (owner, opponent) if sides[owner_name].adjustment)
 st.caption(
+    f"`TOTAL` adds the points columns — {owner} {lineup_totals[owner]:.1f}."
+    f"{reconciliation}"
+    if bye else
     f"`TOTAL` adds the points columns down each side — {owner} "
     f"{lineup_totals[owner]:.1f}, {opponent} {lineup_totals[opponent]:.1f} — "
     f"and the two `ADV` cells carry the same margin from each side's point of view."

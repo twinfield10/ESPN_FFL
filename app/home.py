@@ -112,6 +112,7 @@ class LeagueSummary(NamedTuple):
         standings: From :func:`standings`, or None without ``team_stats``.
         notes: Why something above is missing, in the reader's terms. Drawn as
             captions rather than swallowed.
+        bye: ``owner`` has no game this week. See :func:`matchup_sim.on_bye`.
     """
     league_key: str
     display_name: str
@@ -128,6 +129,7 @@ class LeagueSummary(NamedTuple):
     actions: List[Action]
     standings: Optional[pl.DataFrame]
     notes: List[str]
+    bye: bool = False
 
     @property
     def worst(self) -> int:
@@ -609,6 +611,7 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
 
     # --- the fixture, which only `team_stats` knows ----------------------
     opponent = opponent_projected = win = margin = None
+    bye = False
     table: Optional[pl.DataFrame] = None
     record, rank = (0, 0, 0), None
 
@@ -707,16 +710,18 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
                             f"as ESPN counts it in the score it publishes.")
             elif opponent:
                 notes.append(f"**{opponent}** has no stored roster this week.")
+            elif owner in sim.on_bye(fixture_rows, identities):
+                bye = True
             else:
-                notes.append("No opponent this week — a bye, or a team the fixture "
-                             "list and the rosters spell differently.")
+                notes.append("No opponent this week — the fixture list and the "
+                             "rosters spell a team differently.")
 
     return LeagueSummary(
         league_key=league_key, display_name=display_name, week=week, owner=owner,
         projected=projected, opponent=opponent,
         opponent_projected=opponent_projected, win=win, margin=margin,
         record=record, rank=rank, teams=meta.get("team_count") or len(projections),
-        actions=actions, standings=table, notes=notes)
+        actions=actions, standings=table, notes=notes, bye=bye)
 
 
 def by_urgency(summaries: Sequence[LeagueSummary]) -> List[LeagueSummary]:
