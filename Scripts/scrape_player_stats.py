@@ -603,6 +603,27 @@ def current_scoring_week(league: League) -> int:
     return max(int(league.current_week or 0), 1)
 
 
+def rostered_sides(matchup) -> List[tuple]:
+    """The teams in one box score that exist, each with its lineup.
+
+    **A bye is a matchup with one side, not a matchup to skip.** ESPN serves a team on
+    a playoff bye as a home side with its full roster and no away side at all. Both
+    readers used to require two teams, so a bye team had no roster in ``lineups`` for
+    the week: its Roster, Matchup and Home views were empty, and the playoff odds
+    simulated the top seed as scoring zero.
+
+    Args:
+        matchup: An ``espn_api`` ``BoxScore``.
+
+    Returns:
+        list: ``(team, lineup)``, home before away.
+    """
+    return [(team, lineup)
+            for team, lineup in ((matchup.home_team, matchup.home_lineup),
+                                 (matchup.away_team, matchup.away_lineup))
+            if isinstance(team, Team)]
+
+
 def get_ply_stats_by_matchup(
     league_id: int, year: int, swid: str, espn_s2: str,
     weeks: Optional[Sequence[int]] = None, league: Optional[League] = None,
@@ -671,23 +692,12 @@ def get_ply_stats_by_matchup(
         # Instantiate week data frame
         df_week = pd.DataFrame()
         for i, matchup in enumerate(box_scores):
-            # Skip byes
-            if (type(matchup.home_team) != Team) or (type(matchup.away_team) != Team):
-                continue
-
-            # Get stats for home team
-            df_home_team = extract_player_stats(
-                matchup.home_team, matchup.home_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current
-            )
-
-            # Get stats for away team
-            df_away_team = extract_player_stats(
-                matchup.away_team, matchup.away_lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current
-            )
-
-            # Append to week data frame
-            df_week = pd.concat([df_week, pd.DataFrame(df_home_team)])
-            df_week = pd.concat([df_week, pd.DataFrame(df_away_team)])
+            # One side on a bye, two otherwise
+            for team, lineup in rostered_sides(matchup):
+                df_team = extract_player_stats(
+                    team, lineup, week + 1, score_cols=scored_columns(score_settings), curr_week=current
+                )
+                df_week = pd.concat([df_week, pd.DataFrame(df_team)])
 
         df = pd.concat([df, pd.DataFrame(df_week)])
 

@@ -24,7 +24,7 @@ describe a team the same way to both -- see :func:`opponent_map`.
 
 import _bootstrap  # noqa: F401  -- must precede the Scripts imports
 
-from typing import Dict, List, NamedTuple, Optional, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence, Set
 
 import streamlit as st
 
@@ -76,6 +76,36 @@ def opponent_map(fixtures: Sequence[dict], rosters: Sequence[tuple]
         if home and away:
             pairs[home] = away
     return pairs, notes
+
+
+#: What a page calls the other side of a bye.
+BYE_OPPONENT = "Bye"
+
+
+def on_bye(fixtures: Sequence[dict], rosters: Sequence[tuple]) -> Set[str]:
+    """The rostered teams with no game this week.
+
+    ``team_stats`` holds games, so a team on a bye is simply missing from it -- which
+    is also what a team ESPN spells two ways looks like. They are told apart by the
+    fixture list: if every name on it was matched to a roster, a team left over has no
+    game. If any was not, the leftover may be that team, so nothing is called a bye.
+
+    Args:
+        fixtures: ``team_stats`` rows for one week.
+        rosters: ``(owner, team_name)`` for every team with a stored roster.
+
+    Returns:
+        set: Roster owners on a bye. Empty when there are no fixtures at all, which is
+        an unbuilt week rather than a league-wide bye.
+    """
+    if not fixtures:
+        return set()
+    alias, _ = _alias(fixtures, rosters)
+    listed = {row.get(key) for row in fixtures for key in ("team_owner", "opp_owner")}
+    if any(name not in alias for name in listed):
+        return set()
+    playing = set(alias.values())
+    return {owner for owner, _ in rosters if owner and owner not in playing}
 
 
 def _alias(fixtures: Sequence[dict], rosters: Sequence[tuple]) -> tuple:

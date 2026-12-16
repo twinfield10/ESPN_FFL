@@ -568,3 +568,22 @@ def test_a_missing_number_renders_blank_not_the_word_nan():
     shown = styler._compute()._display_funcs
     week = list(styler.data.columns).index("This Week")
     assert shown[(0, week)](None) == ""
+
+
+# --- a bye ----------------------------------------------------------------
+
+def test_a_bye_is_a_card_with_a_projection_and_no_opponent():
+    """A playoff bye used to read "this store does not say which team is yours"."""
+    lineups = pl.DataFrame([
+        {**player(f"{owner} QB", points, slot="QB", owner=owner), "team_name": owner}
+        for owner, points in (("Me", 20.0), ("A", 15.0), ("B", 10.0))])
+    games = pl.DataFrame([fixture("A", 1, 0.0, 0.0, opponent="B"),
+                          fixture("B", 1, 0.0, 0.0, opponent="A")])
+    for column, source in (("team_name", "team_owner"), ("opp_name", "opp_owner")):
+        if column not in games.columns:
+            games = games.with_columns(pl.col(source).alias(column))
+    card = home.summarise(
+        "lg", "League", 1, {"primary_owner": "Me", "roster_slots": {"QB": 1}},
+        lineups, games, None, "Free Agent", points_column="TRUE_Points")
+    assert card.bye and card.owner == "Me" and card.projected == 20.0
+    assert card.opponent is None and card.win is None and card.notes == []

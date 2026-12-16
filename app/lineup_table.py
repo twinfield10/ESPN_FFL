@@ -994,7 +994,8 @@ SLOT_HELP = ("The starting slot both rows are filling — the slot, not the posi
 def matchup_html(rows: Sequence[SlotRow], info: Sequence[Col],
                  points: Sequence[Col], *, home_label: str, away_label: str,
                  total_label: str = "TOTAL",
-                 scales: Optional[Mapping[str, PointsScale]] = None) -> str:
+                 scales: Optional[Mapping[str, PointsScale]] = None,
+                 bye: bool = False) -> str:
     """The whole matchup: one table, two mirrored halves, a total.
 
     The away half draws the same columns in reverse -- points then identity, and each
@@ -1011,6 +1012,9 @@ def matchup_html(rows: Sequence[SlotRow], info: Sequence[Col],
         scales: From :func:`points_scales`, computed on the **unfiltered**
             league-week. Both sides are painted on the one set, which is the point:
             a receiver reads the same colour whichever half of the table he is in.
+        bye: The away side is nobody. The ``ADV`` cells are left blank: measured
+            against an empty slot they would repeat the home side's points in green
+            and total to a margin over no opponent.
 
     Returns:
         str: A complete ``<style>`` plus ``<table>``, for ``st.html``.
@@ -1040,6 +1044,9 @@ def matchup_html(rows: Sequence[SlotRow], info: Sequence[Col],
         + '</tr>'
     )
 
+    def advantage(points_up: float, scale: float, *, edge: bool = False) -> str:
+        return _advantage_cell(None if bye else points_up, scale, edge=edge)
+
     body = []
     for row in rows:
         body.append(
@@ -1047,9 +1054,9 @@ def matchup_html(rows: Sequence[SlotRow], info: Sequence[Col],
             + _run(row.home, info, align_left=True)
             + _run(row.home, points, align_left=True, edge_first=True,
                    scales=scales)
-            + _advantage_cell(row.advantage, ADVANTAGE_FULL_AT, edge=True)
+            + advantage(row.advantage, ADVANTAGE_FULL_AT, edge=True)
             + f'<td class="lt-slot">{html.escape(row.slot)}</td>'
-            + _advantage_cell(-row.advantage, ADVANTAGE_FULL_AT)
+            + advantage(-row.advantage, ADVANTAGE_FULL_AT)
             + _run(row.away, away_points, align_left=False, edge_first=True,
                    scales=scales)
             + _run(row.away, away_info, align_left=False, edge_first=True)
@@ -1067,9 +1074,9 @@ def matchup_html(rows: Sequence[SlotRow], info: Sequence[Col],
         '<tr class="lt-total">'
         f'<td colspan="{len(info)}" class="lt-l">{html.escape(home_label)}</td>'
         + _total_run(home_totals, points, edge_first=True, scales=scales)
-        + _advantage_cell(margin, MARGIN_FULL_AT, edge=True)
+        + advantage(margin, MARGIN_FULL_AT, edge=True)
         + f'<td class="lt-slot">{html.escape(total_label)}</td>'
-        + _advantage_cell(-margin, MARGIN_FULL_AT)
+        + advantage(-margin, MARGIN_FULL_AT)
         + _total_run(list(reversed(away_totals)), away_points, edge_first=True,
                      scales=scales)
         + f'<td colspan="{len(info)}" class="lt-edge">{html.escape(away_label)}</td>'

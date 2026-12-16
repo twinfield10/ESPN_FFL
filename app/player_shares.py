@@ -335,10 +335,14 @@ def league_matchup(league_key: str, display_name: str, owner: str, week: int,
     notes.extend(identity_notes)
 
     opponent = pairs.get(owner)
+    if not opponent and owner in sim.on_bye(fixture_rows, identities):
+        return None, notes + [
+            f"**{display_name}**: on a bye this week, so nobody's points there "
+            f"change a result."]
     if not opponent:
         return None, notes + [
-            f"**{display_name}**: no opponent this week — a bye, or a team the "
-            f"fixture list and the rosters spell differently."]
+            f"**{display_name}**: no opponent this week — the fixture list and the "
+            f"rosters spell a team differently."]
     if opponent not in set(rostered["team_owner"].to_list()):
         return None, notes + [
             f"**{display_name}**: **{opponent}** has no stored roster this week."]

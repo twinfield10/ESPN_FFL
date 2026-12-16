@@ -1016,3 +1016,13 @@ def test_sources_survived_because_it_changes_a_decision():
     """A projection resting on one source is a different thing from one four sources
     agree on. The standard deviation between them is a second-order reading."""
     assert "Sources" in [c.label for c in live_points()]
+
+
+def test_a_bye_draws_no_advantage():
+    """Against nobody, ADV would repeat the home points in green and total a margin."""
+    rows = lt.pair_by_slot([player("QB", "QB", 20.0, slot="QB")], [], {"QB": 1})
+    specs = (lt.info_columns(COLUMNS), lt.points_columns(COLUMNS, ALL_PRESENT))
+    draw = lambda bye: lt.matchup_html(            # noqa: E731 - one line, two uses
+        rows, *specs, home_label="Me", away_label="Bye", bye=bye)
+    assert "+20.0" in draw(False) and "+20.0" not in draw(True)
+    assert "-20.0" not in draw(True)

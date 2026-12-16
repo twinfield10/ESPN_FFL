@@ -437,3 +437,28 @@ def test_carried_points_decide_a_two_week_round_without_widening_it():
     behind = sim.side("B", [starter(points=120.0 / 9)] * 9, fitted=MODEL, adjustment=0.0)
     assert ahead.sd == pytest.approx(plain.sd)
     assert sim.outcome(plain, behind).win < 0.5 < sim.outcome(ahead, behind).win
+
+
+# --- on_bye() -------------------------------------------------------------
+
+GAME = [{"team_owner": "A", "team_name": "AA", "opp_owner": "B", "opp_name": "BB"},
+        {"team_owner": "B", "team_name": "BB", "opp_owner": "A", "opp_name": "AA"}]
+
+
+def test_a_rostered_team_in_no_fixture_is_on_a_bye():
+    assert sim.on_bye(GAME, [("A", "AA"), ("B", "BB"), ("C", "CC")]) == {"C"}
+
+
+def test_nobody_is_on_a_bye_when_everyone_plays():
+    assert sim.on_bye(GAME, [("A", "AA"), ("B", "BB")]) == set()
+
+
+def test_an_unmatched_fixture_name_is_not_read_as_a_bye():
+    """C or D may be the team the fixture list calls Ghost, so neither is a bye."""
+    fixtures = [{"team_owner": "A", "team_name": "AA", "opp_owner": "Ghost",
+                 "opp_name": "GG"}]
+    assert sim.on_bye(fixtures, [("A", "AA"), ("C", "CC"), ("D", "DD")]) == set()
+
+
+def test_an_unbuilt_week_is_not_a_league_wide_bye():
+    assert sim.on_bye([], [("A", "AA")]) == set()

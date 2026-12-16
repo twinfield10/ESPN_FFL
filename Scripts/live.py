@@ -404,18 +404,12 @@ def week_box_scores(league, week: int, score_cols: Sequence[str]) -> pd.DataFram
     Returns:
         pd.DataFrame: One row per rostered player.
     """
-    from espn_api.football import Team
-
-    from Scripts.scrape_player_stats import extract_player_stats
+    from Scripts.scrape_player_stats import extract_player_stats, rostered_sides
 
     league.load_roster_week(int(week))
     frames = []
     for matchup in league.box_scores(int(week)):
-        if not isinstance(matchup.home_team, Team) or not isinstance(
-                matchup.away_team, Team):
-            continue                              # a bye in an odd-sized league
-        for team, lineup in ((matchup.home_team, matchup.home_lineup),
-                             (matchup.away_team, matchup.away_lineup)):
+        for team, lineup in rostered_sides(matchup):  # one side on a bye
             frames.append(extract_player_stats(
                 team, lineup, int(week), score_cols=list(score_cols),
                 curr_week=int(week)))

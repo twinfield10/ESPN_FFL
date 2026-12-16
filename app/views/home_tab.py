@@ -291,6 +291,13 @@ def _render_fixture(card: home.LeagueSummary) -> None:
     Args:
         card: The league being drawn.
     """
+    if card.bye:
+        row = st.columns([3, 2], vertical_alignment="center")
+        row[0].markdown(f"**{card.owner}** `{card.projected:.1f}`  \n"
+                        f"vs **{sim.BYE_OPPONENT}**")
+        row[1].metric("Win Probability", "—",
+                      help="On a bye this week, so there is no game to win or lose.")
+        return
     if card.opponent is None or card.opponent_projected is None:
         st.markdown(f"**{card.owner}** · `{card.projected:.1f}` projected")
         return
