@@ -22,6 +22,8 @@ WEEKLY = {
     5: f"{BASE}/7666317/2026/10/11/nfl-week-5-fantasy-football-rankings-starts-projections-will-shipley-mike-gesicki-and-more/",
     6: f"{BASE}/7687544/2026/10/18/nfl-week-6-fantasy-football-rankings-starts-projections-marshawn-lloyd-marvin-harrison/",
     7: f"{BASE}/7708425/2026/10/21/fantasy-football-week-7-rankings-michael-wilson-colston-loveland/",
+    14: f"{BASE}/7848440/2026/12/13/nfl-week-14-fantasy-football-rankings-sleepers-insights-playoffs/",
+    15: f"{BASE}/7866282/2026/12/17/nfl-week-15-fantasy-football-rankings-important-notes-for-your-playoff-starts-sits/",
 }
 
 #: Neighbours that carry some or all of the words and must not match.
@@ -32,6 +34,9 @@ DECOYS = [
     f"{BASE}/7705508/2026/10/20/fantasy-football-waiver-wire-week-7-rookie-wide-receivers/",
     f"{BASE}/7458787/2026/09/04/fantasy-football-rankings-2026-top-300/",
     f"{BASE}/7595636/2026/09/15/fantasy-hockey-faces-new-places-rankings/",
+    # Week 14 refused to guess on 2026-12-14 and -15 over this one.
+    f"{BASE}/7850813/2026/12/10/fantasy-football-fringe-starts-sits-week-14-rankings-2027-gibbs/",
+    f"{BASE}/7866301/2026/12/16/fantasy-football-team-matchup-rankings-week-15-playoffs-strength-of-schedule/",
 ]
 
 HREF = ("https://static01.nyt.com/athletic/uploads/wp/2026/10/21103756/"
