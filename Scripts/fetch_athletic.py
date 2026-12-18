@@ -130,7 +130,10 @@ def slug_matches(url: str, week: int) -> bool:
     ``fantasy-football-rankings-week-1-...``, ``nfl-week-3-fantasy-football-rankings-...``
     and ``fantasy-football-week-7-rankings-...`` -- and all three carry
     ``fantasy-football``, ``rankings`` and ``week-N``. The team and schedule matchup
-    rankings carry all three too, which is what the ``matchup`` exclusion is for.
+    rankings carry all three too, which is what the ``matchup`` exclusion is for. So
+    does the occasional "fringe starts/sits" column
+    (``fantasy-football-fringe-starts-sits-week-14-rankings-2027-gibbs``), which made
+    week 14 refuse to guess on 2026-12-14; hence ``fringe``.
 
     Args:
         url: An article URL from the sitemap.
@@ -143,6 +146,7 @@ def slug_matches(url: str, week: int) -> bool:
     return ("fantasy-football" in slug
             and "rankings" in slug
             and "matchup" not in slug
+            and "fringe" not in slug
             # Bounded, so week-1 does not match week-10.
             and re.search(rf"(?:^|-)week-{int(week)}(?:-|$)", slug) is not None)
 
