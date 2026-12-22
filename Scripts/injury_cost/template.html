@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__LEAGUE__ Injury Ledger</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: one ledger column. Summary line, then the team leaderboard (rows open to the
+   players behind them), then the flipped matchups, then how it was measured. */
+:root {
+  --bg: #f2f4f0;
+  --surface: #ffffff;
+  --ink: #17201c;
+  --muted: #5a6660;
+  --rule: #d6ddd7;
+  --faint: #e8ece8;
+  --loss: #b3372c;        /* lineup points lost */
+  --capital: #2d5c8a;     /* draft capital lost */
+  --gain: #2c7a4d;        /* a result injuries changed in your favour */
+  --display: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", sans-serif;
+  --body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101613; --surface: #171f1b; --ink: #e4ebe6; --muted: #98a59e; --rule: #2a3530;
+    --faint: #1e2823; --loss: #e06b5d; --capital: #7ea7d4; --gain: #5fbb88; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101613; --surface: #171f1b; --ink: #e4ebe6; --muted: #98a59e; --rule: #2a3530;
+  --faint: #1e2823; --loss: #e06b5d; --capital: #7ea7d4; --gain: #5fbb88; color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px;
+  line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 32px 64px;
+}
+.wrap { max-width: 1080px; margin: 0 auto; display: grid; gap: 40px; }
+h1, h2, h3 { font-family: var(--display); font-weight: 700; margin: 0; text-wrap: balance; line-height: 1.05; }
+h1 { font-size: clamp(2.4rem, 6vw, 3.6rem); letter-spacing: 0.005em; text-transform: uppercase; }
+h2 { font-size: 1.7rem; text-transform: uppercase; letter-spacing: 0.02em; }
+p { margin: 0; max-width: 68ch; }
+[hidden] { display: none !important; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.loss { color: var(--loss); }
+.capital { color: var(--capital); }
+.gain { color: var(--gain); }
+
+header { display: grid; gap: 14px; border-bottom: 3px solid var(--ink); padding-bottom: 20px; }
+header .lede { color: var(--muted); font-size: 16px; }
+
+/* summary */
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border-block: 1px solid var(--rule); }
+.stat { padding: 16px 18px; display: grid; gap: 4px; border-left: 1px solid var(--rule); }
+.stat:first-child { border-left: 0; padding-left: 0; }
+.stat b { font-family: var(--display); font-size: 2.4rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 13px; color: var(--muted); }
+@media (max-width: 720px) {
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat:nth-child(3) { border-left: 0; padding-left: 0; }
+  .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+}
+
+/* section heads */
+.section-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.section-head p { color: var(--muted); font-size: 14px; }
+.sort { display: inline-flex; border: 1px solid var(--rule); border-radius: 6px; overflow: hidden; }
+.sort button {
+  font: 500 13px var(--body); padding: 6px 12px; border: 0; background: var(--surface); color: var(--muted); cursor: pointer;
+}
+.seasons { justify-self: start; flex-wrap: wrap; }
+.sort button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.sort button:focus-visible, .seasons button:focus-visible, .team-row:focus-visible { outline: 2px solid var(--capital); outline-offset: -2px; }
+
+/* leaderboard */
+.board { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th { font: 500 11px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--rule); white-space: nowrap; }
+td { padding: 12px; border-bottom: 1px solid var(--faint); vertical-align: middle; }
+th.r, td.r { text-align: right; }
+.team-row { cursor: pointer; }
+.team-row:hover { background: var(--faint); }
+.team-row td:first-child { width: 36px; }
+.rank { font-family: var(--display); font-size: 1.4rem; font-weight: 600; color: var(--muted); }
+.who b { display: block; font-weight: 600; }
+.who small { color: var(--muted); font-size: 13px; }
+.chev { display: inline-block; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; margin-right: 4px; }
+.team-row[aria-expanded="true"] .chev { transform: rotate(45deg); }
+.barcell { min-width: 150px; }
+.barcell .v { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 14px; }
+.bar { height: 6px; border-radius: 3px; background: var(--faint); margin-top: 5px; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 3px; }
+.bar.loss i { background: var(--loss); }
+.bar.capital i { background: var(--capital); }
+.rec { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.delta { font: 600 12px var(--mono); padding: 2px 7px; border-radius: 10px; white-space: nowrap; }
+.delta.up { color: var(--gain); background: color-mix(in srgb, var(--gain) 14%, transparent); }
+.delta.down { color: var(--loss); background: color-mix(in srgb, var(--loss) 14%, transparent); }
+.delta.even { color: var(--muted); background: var(--faint); }
+
+/* team detail */
+.detail td { padding: 0; background: var(--bg); }
+.detail-inner { padding: 18px 16px 22px; display: grid; gap: 16px; }
+.players th { background: transparent; }
+.players td { padding: 9px 10px; font-size: 14px; border-bottom: 1px solid var(--rule); }
+.players tr:last-child td { border-bottom: 0; }
+.pname b { font-weight: 600; }
+.pname small { display: block; color: var(--muted); font-size: 12px; }
+.tag { font: 500 11px var(--mono); padding: 1px 6px; border-radius: 4px; border: 1px solid var(--rule); color: var(--muted); white-space: nowrap; }
+.tag.on { border-color: var(--loss); color: var(--loss); }
+.src { display: block; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.team-flips { display: grid; gap: 6px; font-size: 14px; }
+.team-flips .eyebrow { margin-bottom: 2px; }
+
+/* week strip: the injury report, one square per week */
+.strip { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 13px; gap: 3px; vertical-align: middle; }
+.strip i { width: 13px; height: 13px; border-radius: 2px; display: block; }
+.w-played { background: var(--rule); }
+.w-out { background: var(--loss); }
+.w-exit { background: linear-gradient(135deg, var(--rule) 0 50%, var(--loss) 50% 100%); }
+.w-dropped { background: repeating-linear-gradient(135deg, var(--loss) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1px var(--loss); }
+.w-bye { background: radial-gradient(circle, var(--muted) 0 2px, transparent 2.5px); }
+.w-off, .w-idle { box-shadow: inset 0 0 0 1px var(--rule); }
+.w-known { background: var(--muted); opacity: 0.45; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 13px; height: 13px; border-radius: 2px; display: inline-block; }
+
+/* flips */
+.flips { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.flip { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.flip .score { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 12px; font-size: 14px; }
+.flip .score .num { text-align: right; }
+.flip .why { font-size: 13px; color: var(--muted); }
+
+/* method */
+.method { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.method ul { margin: 0; padding-left: 18px; display: grid; gap: 10px; font-size: 14px; max-width: 68ch; }
+.chart { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 14px; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart text { font: 11px var(--mono); fill: var(--muted); }
+@media (max-width: 820px) { .method { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 640px) {
+  .hide-sm { display: none; }
+  td, th { padding-inline: 8px; }
+  .barcell { min-width: 110px; }
+}
+@media (prefers-reduced-motion: reduce) { .chev { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow" id="meta"></div>
+    <h1 id="title">Injury Ledger</h1>
+    <p class="lede" id="lede"></p>
+    <div class="sort seasons" role="group" aria-label="Season" id="seasons"></div>
+  </header>
+
+  <section class="summary" id="summary" aria-label="League totals"></section>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>Who injuries hurt most</h2>
+        <p>Open a team to see every injured player, week by week.</p>
+      </div>
+      <div class="sort" role="group" aria-label="Rank teams by">
+        <button type="button" id="sort-lineup" aria-pressed="true">Lineup points</button>
+        <button type="button" id="sort-dc" aria-pressed="false">Draft capital</button>
+      </div>
+    </div>
+    <div class="board">
+      <table>
+        <thead>
+          <tr>
+            <th></th>
+            <th>Team</th>
+            <th>Lineup pts lost</th>
+            <th>Draft capital lost</th>
+            <th class="r hide-sm">Games missed</th>
+            <th class="r">Record</th>
+            <th class="r">Healthy</th>
+          </tr>
+        </thead>
+        <tbody id="board"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <div>
+        <h2>Matchups injuries decided</h2>
+        <p>Games whose result changes when both teams get their injured players back.</p>
+      </div>
+    </div>
+    <div class="flips" id="flips"></div>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>How this is measured</h2></div>
+    <div class="method">
+      <ul id="method"></ul>
+      <figure class="chart" style="margin:0" id="curve-fig">
+        <div class="eyebrow" style="margin-bottom:8px" id="curve-label"></div>
+        <svg id="curve" viewBox="0 0 460 280" role="img" aria-label="Draft pick versus healthy points per game, with fitted curve"></svg>
+      </figure>
+    </div>
+  </section>
+</div>
+
+<script>
+const PAYLOAD = /*__DATA__*/null;
+const SEASONS = PAYLOAD.seasons;                    // oldest first
+let view = String(SEASONS[SEASONS.length - 1].season);
+let DATA = SEASONS[SEASONS.length - 1];
+
+const $ = (id) => document.getElementById(id);
+const fmt = (v, d = 1) => Number(v).toFixed(d);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const wins = (rec) => Number(rec.split("-")[0]);
+const losses = (rec) => Number(rec.split("-")[1]);
+const isAll = () => view === "all";
+const SOURCE = { snapshots: "ESPN's daily injury feed", nflverse: "the NFL weekly injury report and roster reserve list", ir_slot_only: "fantasy IR slots only" };
+
+/* ---- the all-seasons view: one row per owner ---- */
+function allTeams() {
+  const by = new Map();
+  for (const s of SEASONS) for (const t of s.teams) {
+    const o = by.get(t.owner) || { team_id: t.owner, owner: t.owner, lineup_lost: 0, dc_lost: 0, games_missed: 0, w: 0, l: 0, hw: 0, hl: 0, seasons: [] };
+    o.lineup_lost += t.lineup_lost; o.dc_lost += t.dc_lost; o.games_missed += t.games_missed;
+    o.w += wins(t.record); o.l += losses(t.record); o.hw += wins(t.healthy_record); o.hl += losses(t.healthy_record);
+    o.seasons.push({ season: s.season, ...t });
+    by.set(t.owner, o);
+  }
+  return [...by.values()].map((o) => ({ ...o, record: `${o.w}-${o.l}`, healthy_record: `${o.hw}-${o.hl}`,
+    team_name: `${o.seasons.length} season${o.seasons.length === 1 ? "" : "s"}`, players_hurt: o.seasons.reduce((n, t) => n + t.players_hurt, 0) }));
+}
+
+function seasonBar() {
+  const opts = SEASONS.map((s) => String(s.season)).reverse();
+  if (SEASONS.length > 1) opts.push("all");
+  $("seasons").innerHTML = opts.map((v) => `<button type="button" data-view="${v}" aria-pressed="${v === view}">${v === "all" ? "All seasons" : v}</button>`).join("");
+  $("seasons").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+    view = b.dataset.view;
+    DATA = isAll() ? null : SEASONS.find((s) => String(s.season) === view);
+    $("seasons").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x.dataset.view === view));
+    render();
+  }));
+}
+
+function header() {
+  const league = PAYLOAD.league;
+  document.title = `${league} Injury Ledger`;
+  $("title").textContent = `${league} Injury Ledger`;
+  if (isAll()) {
+    $("meta").textContent = `${SEASONS[0].season}–${SEASONS[SEASONS.length - 1].season} · regular seasons`;
+  } else {
+    const done = DATA.through_week >= DATA.regular_weeks;
+    $("meta").textContent = `${DATA.season} season · Weeks 1–${DATA.through_week}${done ? "" : ` of ${DATA.regular_weeks}`} · regular season`;
+  }
+  $("lede").textContent =
+    "What injuries cost each team, measured two ways: the draft capital that sat out, and the points the lineup actually lost once the best available replacement is counted.";
+  const pick = (k) => isAll() ? SEASONS.reduce((n, s) => n + s.totals[k], 0) : DATA.totals[k];
+  const stats = [
+    [fmt(pick("lineup_lost"), 0), "lineup points lost to injury", "loss"],
+    [fmt(pick("dc_lost"), 0), "points of draft capital sidelined", "capital"],
+    [pick("games_missed"), `games missed across ${pick("episodes")} injuries`, ""],
+    [pick("flips"), "matchups decided by injuries", ""],
+  ];
+  $("summary").innerHTML = stats.map(([v, l, c]) => `<div class="stat"><b class="${c}">${v}</b><span>${l}</span></div>`).join("");
+}
+
+function stripHtml(codes) {
+  const label = { played: "played", out: "missed", exit: "hurt in this game", dropped: "missed, after being dropped", bye: "bye", off: "not on this team", idle: "did not play", known: "missed, but known at the draft (not charged)" };
+  return `<span class="strip" aria-label="weeks">${codes.map((c, i) => `<i class="w-${c}" title="Week ${i + 1}: ${label[c]}"></i>`).join("")}</span>`;
+}
+
+function deltaPill(t) {
+  const d = wins(t.healthy_record) - wins(t.record);
+  if (d > 0) return `<span class="delta up" title="Healthy, this team wins ${d} more">+${d} W</span>`;
+  if (d < 0) return `<span class="delta down" title="Opponents' injuries handed this team ${-d} win${d === -1 ? "" : "s"}">${d} W</span>`;
+  return `<span class="delta even">±0</span>`;
+}
+
+function seasonDetailHtml(t, weeks) {
+  const rows = t.players.map((p) => `
+    <tr>
+      <td class="pname"><b>${esc(p.player)}</b><small>${esc(p.pos)} · ${esc(p.nfl)} · ${esc(p.injury)}${p.ongoing ? ' · <span class="tag on">still out</span>' : ""}</small></td>
+      <td><span class="tag">${esc(p.acquired)}</span></td>
+      <td>${stripHtml(p.strip)}</td>
+      <td class="r num">${fmt(p.baseline)}<span class="src">${esc(p.baseline_source)}</span></td>
+      <td class="r num">${p.games_missed}${p.exit_games ? `<span class="src">+${p.exit_games} hurt in</span>` : ""}${p.games_excused ? `<span class="src">${p.games_excused} known at draft</span>` : ""}</td>
+      <td class="r num capital">${fmt(p.dc_lost)}</td>
+      <td class="r num loss">${fmt(p.lineup_lost)}</td>
+    </tr>`).join("");
+  const flips = t.flips.length ? `<div class="team-flips"><div class="eyebrow">Results injuries changed</div>${t.flips.map((f) => `
+      <div>Week ${f.week} vs ${esc(f.opp)}: <span class="rec">${f.result} ${fmt(f.points, 2)}–${fmt(f.opp_points, 2)}</span>
+      → healthy <span class="rec ${f.healthy_result === "W" ? "gain" : "loss"}">${f.healthy_result} ${fmt(f.healthy_points, 2)}–${fmt(f.healthy_opp_points, 2)}</span></div>`).join("")}</div>` : "";
+  return `<div class="legend">
+      <span><i class="w-played"></i>played</span><span><i class="w-exit"></i>hurt in game</span>
+      <span><i class="w-out"></i>missed</span><span><i class="w-dropped"></i>missed after drop (still charged)</span>
+      <span><i class="w-known"></i>missed, known at draft (not charged)</span>
+      <span><i class="w-bye"></i>bye</span><span><i class="w-off"></i>not on team</span>
+    </div>
+    <div style="overflow-x:auto"><table class="players">
+      <thead><tr><th>Player</th><th>Acquired</th><th>Weeks 1–${weeks}</th><th class="r">Healthy avg</th><th class="r">Missed</th><th class="r">Draft cap.</th><th class="r">Lineup</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="7" class="muted">No injuries charged to this team.</td></tr>`}</tbody>
+    </table></div>
+    ${flips}`;
+}
+
+function ownerDetailHtml(o) {
+  const rows = [...o.seasons].sort((a, b) => b.season - a.season).map((t) => `
+    <tr>
+      <td><b>${t.season}</b><small class="src">${esc(t.team_name)}</small></td>
+      <td class="r num loss">${fmt(t.lineup_lost)}</td>
+      <td class="r num capital">${fmt(t.dc_lost)}</td>
+      <td class="r num">${t.games_missed}</td>
+      <td class="r rec">${t.record}</td>
+      <td class="r"><span class="rec">${t.healthy_record}</span> ${deltaPill(t)}</td>
+      <td class="muted" style="font-size:13px">${t.players.filter((p) => p.lineup_lost > 0).slice(0, 3).map((p) => `${esc(p.player)} ${fmt(p.lineup_lost)}`).join(" · ")}</td>
+    </tr>`).join("");
+  return `<div style="overflow-x:auto"><table class="players">
+      <thead><tr><th>Season</th><th class="r">Lineup</th><th class="r">Draft cap.</th><th class="r">Missed</th><th class="r">Record</th><th class="r">Healthy</th><th>Costliest injuries</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <p class="muted" style="font-size:13px">Pick a season above to see every player week by week.</p>`;
+}
+
+let sortKey = "lineup_lost";
+const open = new Set();
+
+function board() {
+  const teams = (isAll() ? allTeams() : DATA.teams).slice().sort((a, b) => b[sortKey] - a[sortKey]);
+  const maxL = Math.max(...teams.map((t) => t.lineup_lost), 1);
+  const maxD = Math.max(...teams.map((t) => t.dc_lost), 1);
+  const key = (t) => `${view}|${t.team_id}`;
+  $("board").innerHTML = teams.map((t, i) => `
+    <tr class="team-row" tabindex="0" role="button" aria-expanded="${open.has(key(t))}" data-key="${esc(key(t))}">
+      <td><span class="rank">${i + 1}</span></td>
+      <td class="who"><b><span class="chev" aria-hidden="true"></span>${esc(t.owner)}</b><small>${esc(t.team_name)} · ${t.players_hurt} player${t.players_hurt === 1 ? "" : "s"} hurt</small></td>
+      <td class="barcell"><span class="v loss">${fmt(t.lineup_lost)}</span><div class="bar loss"><i style="width:${(100 * t.lineup_lost / maxL).toFixed(1)}%"></i></div></td>
+      <td class="barcell"><span class="v capital">${fmt(t.dc_lost)}</span><div class="bar capital"><i style="width:${(100 * t.dc_lost / maxD).toFixed(1)}%"></i></div></td>
+      <td class="r num hide-sm">${t.games_missed}</td>
+      <td class="r rec">${t.record}</td>
+      <td class="r"><span class="rec">${t.healthy_record}</span> ${deltaPill(t)}</td>
+    </tr>
+    <tr class="detail" ${open.has(key(t)) ? "" : "hidden"} data-detail="${esc(key(t))}"><td colspan="7"><div class="detail-inner">${isAll() ? ownerDetailHtml(t) : seasonDetailHtml(t, DATA.through_week)}</div></td></tr>`).join("");
+  document.querySelectorAll(".team-row").forEach((row) => {
+    const toggle = () => {
+      const k = row.dataset.key;
+      open.has(k) ? open.delete(k) : open.add(k);
+      row.setAttribute("aria-expanded", open.has(k));
+      document.querySelector(`[data-detail="${CSS.escape(k)}"]`).hidden = !open.has(k);
+    };
+    row.addEventListener("click", toggle);
+    row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  });
+}
+
+function sorting() {
+  const set = (key) => {
+    sortKey = key;
+    $("sort-lineup").setAttribute("aria-pressed", key === "lineup_lost");
+    $("sort-dc").setAttribute("aria-pressed", key === "dc_lost");
+    board();
+  };
+  $("sort-lineup").addEventListener("click", () => set("lineup_lost"));
+  $("sort-dc").addEventListener("click", () => set("dc_lost"));
+}
+
+function flips() {
+  const list = isAll() ? SEASONS.slice().reverse().flatMap((s) => s.flips.map((f) => ({ ...f, season: s.season }))) : DATA.flips;
+  if (!list.length) { $("flips").innerHTML = `<p class="muted">No result changes either way.</p>`; return; }
+  $("flips").innerHTML = list.map((f) => {
+    const [w, l] = f.score, [hw, hl] = f.healthy, [lw, ll] = f.lost;
+    return `<article class="flip">
+      <div class="eyebrow">${f.season ? `${f.season} · ` : ""}Week ${f.week}</div>
+      <div class="score">
+        <span></span><span class="eyebrow">Actual</span><span class="eyebrow">Healthy</span>
+        <b>${esc(f.winner)}</b><span class="num">${fmt(w, 2)}</span><span class="num loss">${fmt(hw, 2)}</span>
+        <b>${esc(f.loser)}</b><span class="num">${fmt(l, 2)}</span><span class="num gain">${fmt(hl, 2)}</span>
+      </div>
+      <div class="why">${esc(f.loser)} was missing ${fmt(ll)} points to injury${lw > 0 ? `, ${esc(f.winner)} ${fmt(lw)}` : ""}. Healthy, ${esc(f.loser)} wins.</div>
+    </article>`;
+  }).join("");
+}
+
+function method() {
+  const sources = SEASONS.map((s) => `${s.season}: ${SOURCE[s.designations]}`).join("; ");
+  const items = [
+    `<b>Missed game.</b> His NFL team played and he didn't, and he was listed injured going in (Questionable, Doubtful, Out, IR or PUP), or his fantasy team had him in its IR slot. Byes don't count and don't end an absence. Suspensions and healthy scratches are not injuries. Once he is out injured, every further game he misses continues the absence until he plays again. Injury sources: ${sources}.`,
+    `<b>Hurt-in game.</b> The game right before an absence counts too, for the gap between his healthy average and what he scored, when he scored less than half his average. A normal game followed by an absence was a practice injury or a pregame scratch, not a game cut short.`,
+    `<b>Healthy average.</b> Points per game over the games he played that season, leaving out any game he got hurt in. An average is never built from fewer than 3 games: below that, his preseason projection per game stands in (ESPN's draft-day projection where we froze one, 2026 on; ESPN's Week 1 projection before that). Waiver pickups are valued from the week they were picked up.`,
+    `<b>Draft capital.</b> Each season's drafted players' healthy averages, fitted against where they went: <span class="num">points a week = a − b × ln(pick)</span>. Each missed game costs that number at the injured player's slot. Waiver pickups carry no draft capital.`,
+    `<b>Lineup points.</b> The best lineup the roster could have fielded, rebuilt with the injured player back at his healthy average, minus the best lineup it could field without him. Hindsight on both sides, so a manager's own lineup mistakes don't count as injury. A backup who would have sat costs nothing.`,
+    `<b>Known at the draft.</b> A player already hurt going into Week 1 was priced in by whoever drafted him. The first games of that absence are not charged: 4 if he was on IR or PUP (the minimum stay), or the games ESPN's draft-day projection already expected him to miss (2026 on), whichever is more.`,
+    `<b>Who carries it.</b> The team that had him when he got hurt carries every game he missed, even after dropping him. Picking up a player who is already hurt costs nothing.`,
+    `<b>Matchups.</b> Each team's actual score plus its lineup loss, against the opponent's actual score plus theirs.`,
+  ];
+  const latest = SEASONS[SEASONS.length - 1];
+  const tail = latest.through_week < latest.regular_weeks ? ` ${latest.season} weeks after ${latest.through_week} are not final yet.` : "";
+  $("method").innerHTML = items.map((i) => `<li>${i}</li>`).join("") +
+    `<li class="muted">Built ${latest.generated} from ESPN league data.${tail}</li>`;
+}
+
+function curve() {
+  $("curve-fig").hidden = isAll();
+  if (isAll()) return;
+  const c = DATA.curve, pts = c.points;
+  $("curve-label").textContent = `What a ${DATA.season} pick returned, healthy points per week: ${fmt(c.a)} − ${fmt(-c.b, 2)} × ln(pick), ${c.n} players`;
+  const W = 460, H = 280, m = { l: 40, r: 14, t: 12, b: 34 };
+  const maxX = Math.max(...pts.map((p) => p[0]));
+  const maxY = Math.ceil(Math.max(...pts.map((p) => p[1]), c.a) / 5) * 5;
+  const x = (v) => m.l + (v - 1) / (maxX - 1) * (W - m.l - m.r);
+  const y = (v) => H - m.b - v / maxY * (H - m.t - m.b);
+  let s = "";
+  for (let v = 0; v <= maxY; v += 5) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--faint)"/><text x="${m.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  const step = maxX > 150 ? 50 : 25;
+  for (let v = 1; v <= maxX; v = v === 1 ? step : v + step) s += `<text x="${x(v)}" y="${H - m.b + 16}" text-anchor="middle">${v}</text>`;
+  s += `<text x="${(W + m.l) / 2}" y="${H - 4}" text-anchor="middle">overall pick</text>`;
+  s += pts.map((p) => `<circle cx="${x(p[0]).toFixed(1)}" cy="${y(p[1]).toFixed(1)}" r="2.6" fill="var(--muted)" fill-opacity="0.45"/>`).join("");
+  let d = "";
+  for (let v = 1; v <= maxX; v += 1) d += `${v === 1 ? "M" : "L"}${x(v).toFixed(1)},${y(Math.max(0, c.a + c.b * Math.log(v))).toFixed(1)}`;
+  s += `<path d="${d}" fill="none" stroke="var(--capital)" stroke-width="2.5"/>`;
+  $("curve").innerHTML = s;
+}
+
+function render() { header(); board(); flips(); method(); curve(); }
+seasonBar(); sorting(); render();
+</script>
+</body>
+</html>
