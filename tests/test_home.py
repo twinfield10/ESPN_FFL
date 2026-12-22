@@ -587,3 +587,32 @@ def test_a_bye_is_a_card_with_a_projection_and_no_opponent():
         lineups, games, None, "Free Agent", points_column="TRUE_Points")
     assert card.bye and card.owner == "Me" and card.projected == 20.0
     assert card.opponent is None and card.win is None and card.notes == []
+
+
+# --- season status -----------------------------------------------------------------
+
+def _states(week, *states, owner="Me"):
+    return pl.DataFrame({"week": [week] * len(states), "team_owner": [owner] * len(states),
+                         "game_state": list(states)})
+
+
+def test_a_week_is_over_only_when_every_rostered_game_is_final():
+    assert home.week_is_over(_states(15, "post", "bye"), 15, "Free Agent")
+    assert not home.week_is_over(_states(15, "post", "in"), 15, "Free Agent")
+    assert not home.week_is_over(_states(15, "post"), 16, "Free Agent")   # nothing stored
+    # A free agent's unplayed game does not hold the week open.
+    fa = pl.concat([_states(15, "post"), _states(15, "pre", owner="Free Agent")])
+    assert home.week_is_over(fa, 15, "Free Agent")
+
+
+def test_finished_seasons_sort_after_live_ones_whatever_their_actions():
+    from Scripts import playoffs as po
+    base = dict(display_name="x", week=1, owner="Me", projected=1.0, opponent=None,
+                opponent_projected=None, win=None, margin=None, record=(0, 0, 0),
+                rank=1, teams=2, standings=None, notes=[])
+    done = home.LeagueSummary(league_key="done", actions=[], **base,
+                              status=po.SeasonStatus(po.STATE_ELIMINATED, False, "Out"))
+    live = home.LeagueSummary(league_key="live", actions=[], **base,
+                              status=po.SeasonStatus(po.STATE_PLAYOFFS, True, "Final"))
+    assert [s.league_key for s in home.by_urgency([done, live])] == ["live", "done"]
+    assert done.over and not live.over

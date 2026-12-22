@@ -184,3 +184,37 @@ would have drawn Stieneker v Blair and Ryan v Boxley instead.
 **Open:** GOP_Degenerates has 9 teams out of 16. A 9-team bracket needs 4 rounds,
 but the league has only 3 playoff weeks, so the last round has no week to be played
 in, and the tab says so. The league's actual rule for this case is not recorded.
+
+## Season status on Home (built 2026-12-22)
+
+Every Home card says where the viewer's season stands. `playoffs.season_status` walks
+the owner through the winners' bracket or the Sacko, using the same `bracket_results`
+the Playoffs tab draws.
+
+| State | Live? | When |
+|---|---|---|
+| `regular_season` | yes | before the first playoff week |
+| `playoffs` | yes | in the winners' bracket and not yet beaten, including a first-round bye |
+| `sacko_bracket` | yes | in the Sacko and not yet won a game |
+| `champion` | no | won the final |
+| `eliminated` | no | lost a winners' bracket game |
+| `escaped_sacko` | no | won a Sacko game |
+| `sacko` | no | lost the Sacko Game |
+| `season_over` | no | past the last playoff week by any other route, e.g. GOP's Sacko running out of weeks |
+
+**When a week is over.** ESPN stays on the last week once the season ends, so
+`current_week` alone cannot say whether the final has been played.
+`home.week_is_over` reads `game_state` in `lineups`, which the live job updates
+every 10 minutes: the week is over once no rostered player's game is `pre` or `in`.
+That moves everything forward a week, so a round's result counts on Tuesday morning,
+before ESPN rolls over.
+
+**A finished season makes no suggestions.** It shows a banner (🏆 champion, 🚽 Sacko)
+in place of the fixture, has no lineup, waiver, streaming or IR alerts, and sorts
+after every live card.
+
+Checked on the mini's 2026-12-22 stores, and matching the owner's own account:
+Winfield_Football is in the Final, week 1 of 2. Knights_FFL is eliminated in the
+quarterfinals, lost to Walker Thomas 135.2–177.4. GOP_Degenerates is in the
+semifinals. Jeffs_League is champion; Sam Giammalva's −120 commissioner adjustment
+left him on −3.0 in the final.

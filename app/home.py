@@ -37,6 +37,8 @@ import polars as pl
 import lineup as lu
 import matchup_sim as sim
 
+from Scripts import playoffs as po
+
 #: The lineup you are about to play is worse than one you could field today.
 #:
 #: The same word :data:`lineup.UPGRADE_CRITICAL` uses, and deliberately: a card that
@@ -113,6 +115,9 @@ class LeagueSummary(NamedTuple):
         notes: Why something above is missing, in the reader's terms. Drawn as
             captions rather than swallowed.
         bye: ``owner`` has no game this week. See :func:`matchup_sim.on_bye`.
+        status: Where ``owner``'s season stands, from :func:`season_status`. None
+            without playoff settings or ``team_stats``. When it is not live, the
+            card makes no suggestions, because nothing is left to play for.
     """
     league_key: str
     display_name: str
@@ -130,6 +135,7 @@ class LeagueSummary(NamedTuple):
     standings: Optional[pl.DataFrame]
     notes: List[str]
     bye: bool = False
+    status: Optional[po.SeasonStatus] = None
 
     @property
     def worst(self) -> int:
@@ -144,6 +150,66 @@ class LeagueSummary(NamedTuple):
         """
         return min((SEVERITY_ORDER.index(a.severity) for a in self.actions),
                    default=len(SEVERITY_ORDER))
+
+    @property
+    def over(self) -> bool:
+        """``owner``'s season is finished: knocked out, out of the Sacko, or done."""
+        return self.status is not None and not self.status.live
+
+
+#: ``game_state`` values for a game that is not final yet.
+UNFINISHED_GAME_STATES = ("pre", "in")
+
+
+def week_is_over(lineups: pl.DataFrame, week: int, free_agent_owner: str) -> bool:
+    """Every rostered player's game in ``week`` is final, or he had none.
+
+    ESPN stays on the last week once the season is over, so ``current_week`` alone
+    cannot say whether the final has been played. ``game_state`` is what the live
+    job updates every ten minutes.
+    """
+    if "game_state" not in lineups.columns:
+        return False
+    rows = lineups.filter((pl.col("week") == week)
+                          & (pl.col("team_owner") != free_agent_owner))
+    return (not rows.is_empty()
+            and rows.filter(pl.col("game_state").is_in(UNFINISHED_GAME_STATES)).is_empty())
+
+
+def season_status(owner: str, meta: dict, team_stats: pl.DataFrame,
+                  lineups: pl.DataFrame, free_agent_owner: str) -> Optional[po.SeasonStatus]:
+    """Where ``owner``'s season stands: :func:`Scripts.playoffs.season_status`.
+
+    It is seeded the way the Playoffs tab seeds it, from the completed regular
+    season, with the league's ineligible teams, so a card and the bracket agree.
+    It does not depend on the selected week.
+
+    Args:
+        owner: ``meta["primary_owner"]``.
+        meta: The store's ``meta.json``.
+        team_stats: The league's ``team_stats``.
+        lineups: The league's whole ``lineups`` frame, for :func:`week_is_over`.
+        free_agent_owner: ``session.FREE_AGENT_OWNER``.
+
+    Returns:
+        SeasonStatus, or None without playoff settings or a season in ``team_stats``.
+    """
+    settings = meta.get("playoff_settings")
+    season = int(meta.get("season") or 0)
+    current = int(meta.get("current_week") or 0)
+    if not settings or not season or not current:
+        return None
+    divisions = po.divisions_from_team_stats(team_stats, season)
+    if not divisions:
+        return None
+    games = po.games_from_team_stats(
+        team_stats, season, through_week=int(settings.get("regular_season_periods") or 0))
+    ineligible = meta.get("playoff_ineligible") or []
+    return po.season_status(
+        owner, settings, po.seed(games, divisions, settings, ineligible),
+        po.sacko_seed(games, divisions, settings, ineligible),
+        po.week_scores(team_stats, season), current,
+        week_is_over(lineups, current, free_agent_owner))
 
 
 def week_for(meta: dict, requested: Optional[int]) -> int:
@@ -606,6 +672,11 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
                if a is not None]
     actions.sort(key=lambda a: SEVERITY_ORDER.index(a.severity))
 
+    status = (season_status(owner, meta, team_stats, lineups, free_agent_owner)
+              if team_stats is not None else None)
+    if status is not None and not status.live:
+        actions = []        # nothing left to play for; suggestions would be noise
+
     projections = lineup_projections(rostered, points_column)
     banked = banked_points(rostered)
 
@@ -721,11 +792,11 @@ def summarise(league_key: str, display_name: str, week: int, meta: dict,
         projected=projected, opponent=opponent,
         opponent_projected=opponent_projected, win=win, margin=margin,
         record=record, rank=rank, teams=meta.get("team_count") or len(projections),
-        actions=actions, standings=table, notes=notes, bye=bye)
+        actions=actions, standings=table, notes=notes, bye=bye, status=status)
 
 
 def by_urgency(summaries: Sequence[LeagueSummary]) -> List[LeagueSummary]:
-    """Cards in the order they should be read: worst first.
+    """Cards in the order they should be read: worst first, finished seasons last.
 
     Stable, so within a severity the leagues keep the order they arrived in -- which
     is :func:`auth.visible_leagues`', which is deliberately the *store's* rather than
@@ -739,4 +810,4 @@ def by_urgency(summaries: Sequence[LeagueSummary]) -> List[LeagueSummary]:
     Returns:
         list: Same summaries, most urgent first.
     """
-    return sorted(summaries, key=lambda s: s.worst)
+    return sorted(summaries, key=lambda s: (s.over, s.worst))
