@@ -143,6 +143,16 @@ def _matchup(season: int, league_key: str, display_name: str,
         return None, [f"**{display_name}**: you do not have a team in this "
                       f"league."], week
 
+    # A season that is over has nothing left to root for: its consolation fixture
+    # would only dilute the totals. Past weeks keep it, because those games counted.
+    status = (home.season_status(owner, meta, team_stats, lineups,
+                                 session.FREE_AGENT_OWNER)
+              if team_stats is not None else None)
+    if (status is not None and not status.live
+            and week >= int(meta.get("current_week") or 0)):
+        return None, [f"**{display_name}**: season over ({status.headline.lower()}), "
+                      f"so it is left out."], week
+
     matchup, notes = ps.league_matchup(
         league_key=league_key, display_name=display_name, owner=owner, week=week,
         meta=meta, lineups=lineups, team_stats=team_stats, fitted=sim.model(),

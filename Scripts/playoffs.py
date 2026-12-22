@@ -38,7 +38,7 @@ See ``docs/plans/57-playoff-bracket.md``.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import polars as pl
 
@@ -690,3 +690,165 @@ def sacko_seed(games: pl.DataFrame, divisions: Dict[str, str], settings: Dict[st
 def sacko_round_names(n_rounds: int) -> List[str]:
     """``["Round 1", "Round 2", "Sacko Game"]``: numbered rounds, then the last game."""
     return [f"Round {i + 1}" for i in range(n_rounds - 1)] + (["Sacko Game"] if n_rounds else [])
+
+
+# --- where one team's season stands ----------------------------------------
+
+#: :attr:`SeasonStatus.state` values. The first three are live, the rest are over.
+STATE_REGULAR = "regular_season"
+STATE_PLAYOFFS = "playoffs"            # in the winners' bracket, not yet beaten
+STATE_SACKO_ALIVE = "sacko_bracket"    # in the Sacko, not yet won a game
+STATE_CHAMPION = "champion"
+STATE_ELIMINATED = "eliminated"        # lost a winners' bracket game
+STATE_ESCAPED = "escaped_sacko"        # won a Sacko game
+STATE_SACKO = "sacko"                  # lost the Sacko Game
+STATE_OVER = "season_over"             # past the last week, by any other route
+
+LIVE_STATES = (STATE_REGULAR, STATE_PLAYOFFS, STATE_SACKO_ALIVE)
+
+
+class SeasonStatus(NamedTuple):
+    """Where one team's season stands, and whether there is anything left to play for.
+
+    Attributes:
+        state: One of the ``STATE_*`` values.
+        live: Still has a game that matters. A team is live in the winners' bracket
+            until it loses, and in the Sacko until it wins.
+        headline: One line, e.g. ``"Final · week 1 of 2"`` or ``"Champion"``.
+        detail: The opponent or the result that settled it. Empty when there is none.
+    """
+    state: str
+    live: bool
+    headline: str
+    detail: str = ""
+
+
+def _round_week_text(rw: List[int], week: int) -> str:
+    """``"week 16"``, or ``"week 1 of 2"`` for a two-week round."""
+    if not rw:
+        return "no week scheduled"
+    if len(rw) == 1:
+        return f"week {rw[0]}"
+    at = min(max(week, rw[0]), rw[-1])
+    return f"week {rw.index(at) + 1} of {len(rw)}"
+
+
+def _score_text(game: Dict[str, Any], owner: str) -> str:
+    mine, theirs = ((game["high_score"], game["low_score"]) if game["high"] == owner
+                    else (game["low_score"], game["high_score"]))
+    if mine is None or theirs is None:
+        return ""
+    fmt = lambda x: f"{x:.1f}".replace("-", "−")              # noqa: E731
+    sep = " – " if min(mine, theirs) < 0 else "–"   # "131.6 – −3.0", never "131.6–-3.0"
+    return f"{fmt(mine)}{sep}{fmt(theirs)}"
+
+
+def _walk(owner: str, results: List[List[Dict[str, Any]]]) -> Tuple[str, int, Optional[Dict[str, Any]], bool]:
+    """Follow ``owner`` through a played bracket.
+
+    Returns:
+        tuple: ``(outcome, round, game, had_bye)``. ``outcome`` is ``"pending"`` (a
+        game not yet decided, or not yet drawn), ``"out"`` (``owner`` did not
+        advance from ``game``) or ``"through"`` (advanced from the last game).
+    """
+    had_bye = False
+    for r, games in enumerate(results):
+        mine = [g for g in games if owner in (g["high"], g["low"])]
+        if not mine:
+            if r == 0:
+                had_bye = True
+                continue
+            return "pending", r, None, had_bye
+        game = mine[0]
+        if game["advances"] is None:
+            return "pending", r, game, had_bye and r == 1
+        if game["advances"] != owner:
+            return "out", r, game, False
+        had_bye = False
+    return "through", len(results) - 1, (results[-1][0] if results and results[-1] else None), False
+
+
+def season_status(owner: str, settings: Dict[str, Any], seeds: pl.DataFrame,
+                  sacko: pl.DataFrame, scores: Dict[Tuple[str, int], float],
+                  current_week: int, week_over: bool) -> Optional[SeasonStatus]:
+    """Classify ``owner``'s season: still playing for something, or done.
+
+    Live while the regular season runs, then while ``owner`` is unbeaten in the
+    winners' bracket or still without a win in the Sacko. Over once it loses in the
+    winners' bracket, wins in the Sacko, wins the title, loses the Sacko Game, or the
+    last playoff week is over.
+
+    Args:
+        owner: The team to classify (``team_owner``).
+        settings: ``meta["playoff_settings"]``.
+        seeds: :func:`seed` on the completed regular season.
+        sacko: :func:`sacko_seed` on the same games.
+        scores: :func:`week_scores`.
+        current_week: ``meta["current_week"]``, the scoring week ESPN is on.
+        week_over: Every game of ``current_week`` is final. ESPN stays on the last
+            week once the season ends, so this is what says the final is decided.
+
+    Returns:
+        SeasonStatus, or None without playoff settings.
+    """
+    if not settings:
+        return None
+    periods = [w for _, w in settings.get("playoff_periods") or [] if w]
+    week = current_week + (1 if week_over else 0)   # the next week anything happens in
+    if not periods:
+        regular = int(settings.get("regular_season_periods") or 0)
+        if regular and week > regular:
+            return SeasonStatus(STATE_OVER, False, "Season over")
+        return SeasonStatus(STATE_REGULAR, True, f"Regular season · week {current_week}")
+    first, last = periods[0][0], periods[-1][-1]
+    if week < first:
+        return SeasonStatus(STATE_REGULAR, True,
+                            f"Regular season · week {current_week} of {first - 1}")
+    ended = week > last
+
+    in_playoffs = seeds.filter((pl.col("team") == owner) & pl.col("in_playoffs"))
+    if not in_playoffs.is_empty():
+        pool, losers, names = seeds.filter(pl.col("in_playoffs")), False, None
+    elif owner in set(sacko["team"].to_list()):
+        pool, losers, names = sacko, True, None
+    else:
+        return SeasonStatus(STATE_OVER, False, "Season over") if ended else None
+
+    n = pool.height
+    rounds = bracket(n)
+    weeks = round_weeks(settings, len(rounds))
+    names = (sacko_round_names if losers else round_names)(len(rounds))
+    by_seed = {int(r["seed"]): r["team"] for r in pool.iter_rows(named=True)}
+    results = bracket_results(rounds, weeks, by_seed, scores, week, losers_advance=losers)
+    outcome, r, game, had_bye = _walk(owner, results)
+    opp = (None if game is None else game["low"] if game["high"] == owner else game["high"])
+    score = _score_text(game, owner) if game else ""
+    the = "the " if names[r] in ("Final", "Semifinals", "Quarterfinals") else ""
+
+    if outcome == "through":
+        if losers:
+            return SeasonStatus(STATE_SACKO, False, "The Sacko",
+                                f"Lost the Sacko Game to {opp}, {score}")
+        return SeasonStatus(STATE_CHAMPION, False, "Champion",
+                            f"Beat {opp} in the Final, {score}")
+    if outcome == "out":
+        if losers:
+            return SeasonStatus(STATE_ESCAPED, False, f"Out of the Sacko after {names[r]}",
+                                f"Beat {opp}, {score}")
+        return SeasonStatus(STATE_ELIMINATED, False, f"Eliminated in {the}{names[r]}",
+                            f"Lost to {opp}, {score}")
+    if ended:
+        return SeasonStatus(STATE_OVER, False, "Season over",
+                            "The Sacko bracket ran out of playoff weeks." if losers else "")
+
+    rw = weeks[r] if r < len(weeks) else []
+    label = f"Sacko {names[r]}" if losers and not names[r].startswith("Sacko") else names[r]
+    head = f"{label} · {_round_week_text(rw, week)}"
+    if had_bye and rw and week < rw[0]:
+        head = f"First-round bye · {label} {_round_week_text(rw, week)}"
+    stake = (" — the loser is the Sacko" if losers and r == len(rounds) - 1
+             else " — win and you're out" if losers else "")
+    detail = (f"vs {opp}{stake}" if opp else "Opponent not decided yet")
+    if game and game["high_score"] is not None and rw and week > rw[0]:
+        detail += f" · {score} so far"
+    return SeasonStatus(STATE_SACKO_ALIVE if losers else STATE_PLAYOFFS, True, head, detail)

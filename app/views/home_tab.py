@@ -40,6 +40,8 @@ import session
 import store
 from views import shares_tab
 
+from Scripts import playoffs as po
+
 #: Where a card's button leaves the route it wants opened, for the page body to act on.
 #:
 #: Underscored like :data:`session.SELECTION_KEY`: it is app plumbing living in the
@@ -267,6 +269,15 @@ def _render_card(card: home.LeagueSummary, requested_week: Optional[int]) -> Non
             _render_links(card)
             return
 
+        if card.status is not None:
+            _render_status(card.status)
+
+        if card.over:
+            _render_links(card)
+            for note in card.notes:
+                st.caption(f"⚠️ {note}")
+            return
+
         _render_fixture(card)
 
         if card.actions:
@@ -283,6 +294,24 @@ def _render_card(card: home.LeagueSummary, requested_week: Optional[int]) -> Non
 
         for note in card.notes:
             st.caption(f"⚠️ {note}")
+
+
+#: What a finished season's banner leads with.
+STATUS_ICONS = {po.STATE_CHAMPION: "🏆", po.STATE_SACKO: "🚽"}
+
+
+def _render_status(status: po.SeasonStatus) -> None:
+    """Where the season stands: one caption while live, a banner once it is over.
+
+    A finished season gets no fixture and no suggestions. Its banner is the card.
+    """
+    text = status.headline + (f" — {status.detail}" if status.detail else "")
+    if status.live:
+        st.markdown(f"**{status.headline}**" + (f"  \n{status.detail}" if status.detail else ""))
+        return
+    icon = STATUS_ICONS.get(status.state, "🏁")
+    (st.success if status.state in (po.STATE_CHAMPION, po.STATE_ESCAPED) else st.info)(
+        f"**Season over.** {text}", icon=icon)
 
 
 def _render_fixture(card: home.LeagueSummary) -> None:

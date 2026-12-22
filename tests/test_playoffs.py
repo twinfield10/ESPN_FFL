@@ -272,3 +272,94 @@ def test_a_sacko_tie_sends_the_worse_team_on():
                              current_week=16, losers_advance=True)
     assert res[0][0]["winner"] == "Better"
     assert res[0][0]["advances"] == "Worst"
+
+
+# --- season status ----------------------------------------------------------------
+
+#: Eight teams, A best to H worst; four make it, so E-H play the Sacko.
+EIGHT = {t: 200 - 10 * i for i, t in enumerate("ABCDEFGH")}
+SET8 = settings(4, regular_season_periods=7, playoff_periods=[[8, [8]], [9, [9]]])
+
+
+def _status(owner, played, current_week, week_over=False, cfg=SET8, strengths=EIGHT):
+    """``played``: ``{(team, week): points}`` for the playoff weeks."""
+    g = _round_robin(strengths)
+    div = {t: "" for t in strengths}
+    return po.season_status(owner, cfg, po.seed(g, div, cfg), po.sacko_seed(g, div, cfg),
+                            played, current_week, week_over)
+
+
+# Bracket: 1A v 4D, 2B v 3C. Sacko (worst first): 1H v 4E, 2G v 3F.
+WEEK8 = {("A", 8): 90, ("D", 8): 100, ("B", 8): 120, ("C", 8): 110,
+         ("H", 8): 80, ("E", 8): 95, ("G", 8): 70, ("F", 8): 60}
+
+
+def test_regular_season_is_live():
+    st = _status("A", {}, 5)
+    assert (st.state, st.live, st.headline) == (po.STATE_REGULAR, True,
+                                                "Regular season · week 5 of 7")
+
+
+def test_last_regular_week_over_rolls_into_the_first_round():
+    st = _status("A", {}, 7, week_over=True)
+    assert (st.state, st.live, st.headline, st.detail) == (
+        po.STATE_PLAYOFFS, True, "Semifinals · week 8", "vs D")
+
+
+def test_losing_in_the_winners_bracket_ends_the_season():
+    st = _status("A", WEEK8, 9)
+    assert (st.state, st.live) == (po.STATE_ELIMINATED, False)
+    assert st.headline == "Eliminated in the Semifinals"
+    assert st.detail == "Lost to D, 90.0–100.0"
+
+
+def test_winning_keeps_the_season_live_into_the_final():
+    st = _status("B", WEEK8, 9)
+    assert (st.state, st.live, st.headline, st.detail) == (
+        po.STATE_PLAYOFFS, True, "Final · week 9", "vs D")
+
+
+def test_winning_the_final_is_the_title_once_the_week_is_over():
+    played = {**WEEK8, ("B", 9): 130, ("D", 9): 100}
+    assert _status("B", played, 9).live           # ESPN still on week 9, games pending
+    st = _status("B", played, 9, week_over=True)  # ...and now they are all final
+    assert (st.state, st.live, st.headline) == (po.STATE_CHAMPION, False, "Champion")
+
+
+def test_winning_a_sacko_game_ends_the_season():
+    st = _status("E", WEEK8, 9)                   # E 95 beat H 80
+    assert (st.state, st.live, st.headline) == (po.STATE_ESCAPED, False,
+                                                "Out of the Sacko after Round 1")
+
+
+def test_losing_a_sacko_game_keeps_it_live_and_losing_the_last_is_the_sacko():
+    st = _status("H", WEEK8, 9)
+    assert (st.state, st.live, st.headline) == (po.STATE_SACKO_ALIVE, True,
+                                                "Sacko Game · week 9")
+    assert st.detail == "vs F — the loser is the Sacko"
+    done = _status("H", {**WEEK8, ("H", 9): 50, ("F", 9): 70}, 9, week_over=True)
+    assert (done.state, done.live) == (po.STATE_SACKO, False)
+
+
+def test_a_two_week_final_counts_its_weeks():
+    """Winfield_Football plays every round over two weeks."""
+    cfg = settings(2, regular_season_periods=13, playoff_periods=[[14, [14, 15]],
+                                                                  [15, [16, 17]]])
+    teams = {"A": 200, "B": 190}
+    st = _status("A", {("A", 14): 100, ("B", 14): 90}, 14, cfg=cfg, strengths=teams)
+    assert st.headline == "Final · week 1 of 2"
+    st = _status("A", {("A", 14): 100, ("B", 14): 90}, 15, cfg=cfg, strengths=teams)
+    assert st.headline == "Final · week 2 of 2" and "100.0–90.0 so far" in st.detail
+
+
+def test_a_first_round_bye_is_live_and_says_so():
+    six = {t: 200 - 10 * i for i, t in enumerate("ABCDEF")}
+    cfg = settings(6, regular_season_periods=7, playoff_periods=[[8, [8]], [9, [9]], [10, [10]]])
+    st = _status("A", {}, 7, week_over=True, cfg=cfg, strengths=six)
+    assert st.live and st.headline == "First-round bye · Semifinals week 9"
+
+
+def test_a_negative_score_reads_as_a_minus_sign():
+    """Jeffs 2026: a −120 commissioner adjustment left the beaten finalist on −3.0."""
+    game = {"high": "A", "low": "B", "high_score": 131.6, "low_score": -3.0}
+    assert po._score_text(game, "A") == "131.6 – −3.0"
