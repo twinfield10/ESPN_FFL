@@ -155,3 +155,32 @@ defects were caught by sanity-checking magnitudes before anything shipped:
 moved one team's title odds from 37% to 28%. That's expected, since lineup choice is
 the point of the model, but it means a stale `FantasyPros_ROS_Ranks.parquet` gives
 stale odds.
+
+## The Sacko (built 2026-12-22)
+
+A fourth section on the Playoffs tab, for every league: the losers' bracket of the
+teams that missed the playoffs. Each game's **winner is out** and the **loser moves on**;
+the loser of the last game is the Sacko. It matters most in Knights_FFL, but every
+league gets one.
+
+- `playoffs.sacko_seed` puts the teams that missed in order, **worst first**, by
+  record and the league tiebreaker only. Division preference and ineligibility do not
+  apply, so a team barred from the playoffs (Jeffs) is placed by its own record.
+- The bracket is `playoffs.bracket` on those seeds, so **the byes go to the worst
+  teams**. In a losers-advance bracket a bye is a penalty, because it takes away a
+  game the team could have won to get out.
+- `bracket_results(..., losers_advance=True)` sends each loser on. A tie goes to the
+  better seed, as in the main bracket, and here that is the worse team, so the worse
+  team advances. Each game also gets an `advances` key.
+- The rounds use the league's playoff weeks.
+
+**Checked against ESPN, Knights 2026.** Six teams missed, and Sam Boxley (14th) and
+Robert Cooleen (13th) got the byes. In week 15, Peter Knutson beat Patrick Ryan
+(98.1–66.3) and Bryan Stieneker beat Andrew Blair (117.4–82.1). The bracket then
+draws Boxley v Ryan and Cooleen v Blair for week 16, and those are exactly ESPN's
+own week-16 consolation games. Giving the byes to the two *best* teams that missed
+would have drawn Stieneker v Blair and Ryan v Boxley instead.
+
+**Open:** GOP_Degenerates has 9 teams out of 16. A 9-team bracket needs 4 rounds,
+but the league has only 3 playoff weeks, so the last round has no week to be played
+in, and the tab says so. The league's actual rule for this case is not recorded.
