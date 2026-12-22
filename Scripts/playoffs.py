@@ -578,7 +578,8 @@ def week_scores(team_stats: pl.DataFrame, season: int) -> Dict[Tuple[str, int], 
 
 def bracket_results(rounds: List[List[Game]], weeks: List[List[int]],
                     by_seed: Dict[int, str], scores: Dict[Tuple[str, int], float],
-                    current_week: int) -> List[List[Dict[str, Any]]]:
+                    current_week: int, losers_advance: bool = False,
+                    ) -> List[List[Dict[str, Any]]]:
     """The bracket as it has actually been played, round by round.
 
     A round has started once its first scoring week has, and is decided once its last
@@ -592,11 +593,16 @@ def bracket_results(rounds: List[List[Game]], weeks: List[List[int]],
         by_seed: ``{seed: team}``.
         scores: :func:`week_scores`.
         current_week: The scoring week in progress.
+        losers_advance: The Sacko bracket (:func:`sacko_seed`): the loser of each game
+            fills the next round's slot, and the loser of the last game is the Sacko.
+            A tie still goes to the better seed, which here is the worse team, so the
+            worse team advances.
 
     Returns:
         list: Per round, per game: ``high``/``low`` (team, or None while the game
         feeding the slot is undecided), ``high_score``/``low_score`` (None before the
-        round starts), ``winner`` (None until decided).
+        round starts), ``winner`` (None until decided), ``advances`` (the team that
+        fills the next round's slot: the winner, or with ``losers_advance`` the loser).
     """
     out: List[List[Dict[str, Any]]] = []
     previous: List[Optional[str]] = []
@@ -617,12 +623,70 @@ def bracket_results(rounds: List[List[Game]], weeks: List[List[int]],
             hi, lo = teams
             sc = [round(sum(scores.get((t, w), 0.0) for w in rw if w <= current_week), 2)
                   if started and t is not None else None for t in teams]
-            winner = None
+            winner = advances = None
             if decided and hi is not None and lo is not None:
                 winner = hi if sc[0] >= sc[1] else lo
+                advances = winner
+                if losers_advance:
+                    winner = hi if sc[0] > sc[1] else lo
+                    advances = lo if winner == hi else hi
             results.append({"high": hi, "low": lo, "high_score": sc[0],
-                            "low_score": sc[1], "winner": winner})
-            winners.append(winner)
+                            "low_score": sc[1], "winner": winner, "advances": advances})
+            winners.append(advances)
         out.append(results)
         previous = winners
     return out
+
+
+# --- the Sacko ------------------------------------------------------------
+
+def sacko_seed(games: pl.DataFrame, divisions: Dict[str, str], settings: Dict[str, Any],
+               ineligible: Sequence[str] = ()) -> pl.DataFrame:
+    """Seed the Sacko tournament: every team that missed the playoffs, worst first.
+
+    The Sacko is a losers' bracket. Each game's loser moves on, and the loser of the
+    last game is the Sacko. It is :func:`bracket` with the seeds turned upside down:
+    Sacko seed 1 is the worst record, and the byes go to the top Sacko seeds, which
+    are the worst teams. In a losers-advance bracket a bye is a penalty, because it
+    takes away a game the team could have won to get out.
+
+    Knights_FFL 2026 confirms it. Six teams missed, Robert Cooleen (13th) and Sam
+    Boxley (14th) got the byes, and ESPN's own week-16 consolation games are
+    exactly the two round-2 games this bracket draws: Cooleen v Andrew Blair and
+    Boxley v Patrick Ryan.
+
+    Teams are ordered by record and the league's tiebreaker only, with no division
+    preference and no ineligibility. A team barred from the playoffs by a league
+    rule (:func:`order`) still has its own record, and that record places it here.
+
+    Args:
+        games: Played regular-season games, as for :func:`seed`.
+        divisions: ``{team: division}``.
+        settings: From :func:`settings_from_espn`.
+        ineligible: Teams barred from the playoffs.
+
+    Returns:
+        pl.DataFrame: ``seed`` (the Sacko seed, 1 = worst), ``team``, ``playoff_seed``
+        (the team's place in the full standings), ``wins``, ``losses``, ``ties``,
+        ``points_for``. Empty when nobody missed the playoffs.
+    """
+    full = seed(games, divisions, settings, ineligible)
+    out = full.filter(~pl.col("in_playoffs"))
+    if out.is_empty():
+        return out.select("seed", "team").with_columns(
+            playoff_seed=pl.col("seed"), wins=pl.lit(0, pl.Int64),
+            losses=pl.lit(0, pl.Int64), ties=pl.lit(0, pl.Int64),
+            points_for=pl.lit(0.0))
+    table = table_from_games(games, divisions)
+    rule = settings.get("seeding_rule") or "TOTAL_POINTS_SCORED"
+    worst_first = list(reversed(rank(out["team"].to_list(), table, rule)))
+    return (pl.DataFrame({"team": worst_first})
+            .with_row_index("seed", offset=1)
+            .with_columns(pl.col("seed").cast(pl.Int64))
+            .join(full.select("team", pl.col("seed").alias("playoff_seed"), "wins",
+                              "losses", "ties", "points_for"), on="team", how="left"))
+
+
+def sacko_round_names(n_rounds: int) -> List[str]:
+    """``["Round 1", "Round 2", "Sacko Game"]``: numbered rounds, then the last game."""
+    return [f"Round {i + 1}" for i in range(n_rounds - 1)] + (["Sacko Game"] if n_rounds else [])

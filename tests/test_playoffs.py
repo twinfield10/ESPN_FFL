@@ -216,3 +216,59 @@ def test_games_from_team_stats_keeps_only_completed_regular_season_games():
     g = po.games_from_team_stats(ts, 2026, through_week=1)
     assert g["week"].to_list() == [1]
     assert po.divisions_from_team_stats(ts, 2026) == {"A": "East"}
+
+
+# --- the Sacko -------------------------------------------------------------------
+
+def _round_robin(scores):
+    """Every pair plays once; the higher of the two fixed scores wins."""
+    teams = sorted(scores)
+    return games(*[(a, b, scores[a], scores[b])
+                   for i, a in enumerate(teams) for b in teams[i + 1:]])
+
+
+def test_sacko_seeds_the_teams_that_missed_worst_first():
+    # Strength A > B > ... > F; four make it, so F is Sacko seed 1 and E seed 2.
+    g = _round_robin({t: 200 - 10 * i for i, t in enumerate("ABCDEF")})
+    sk = po.sacko_seed(g, {t: "" for t in "ABCDEF"}, settings(4))
+    assert order(sk) == ["F", "E"]
+    assert sk["seed"].to_list() == [1, 2]
+    assert sk["playoff_seed"].to_list() == [6, 5]
+
+
+def test_sacko_places_an_ineligible_team_by_its_own_record():
+    # A is barred despite the best record: it misses the playoffs, but it is the
+    # *best* of the teams that missed, not the worst.
+    g = _round_robin({t: 200 - 10 * i for i, t in enumerate("ABCDEF")})
+    sk = po.sacko_seed(g, {t: "" for t in "ABCDEF"}, settings(3), ineligible=["A"])
+    assert order(sk) == ["F", "E", "A"]
+
+
+def test_sacko_is_empty_when_nobody_misses():
+    g = _round_robin({"A": 100, "B": 90})
+    assert po.sacko_seed(g, {"A": "", "B": ""}, settings(2)).is_empty()
+
+
+def test_knights_2026_sacko_losers_advance_into_the_byes():
+    """Six missed; the two worst wait. ESPN's week-16 games are exactly round 2 here."""
+    by_seed = {1: "Boxley", 2: "Cooleen", 3: "Blair", 4: "Knutson", 5: "Ryan",
+               6: "Stieneker"}
+    scores = {("Knutson", 15): 98.14, ("Ryan", 15): 66.26,
+              ("Blair", 15): 82.08, ("Stieneker", 15): 117.38}
+    rounds = po.bracket(6)
+    res = po.bracket_results(rounds, [[15], [16], [17]], by_seed, scores,
+                             current_week=16, losers_advance=True)
+    assert {(g["winner"], g["advances"]) for g in res[0]} == {
+        ("Knutson", "Ryan"), ("Stieneker", "Blair")}
+    assert {(g["high"], g["low"]) for g in res[1]} == {
+        ("Boxley", "Ryan"), ("Cooleen", "Blair")}
+    assert po.sacko_round_names(3) == ["Round 1", "Round 2", "Sacko Game"]
+
+
+def test_a_sacko_tie_sends_the_worse_team_on():
+    """The better Sacko seed is the worse team, and the tie goes to it -- so it advances."""
+    res = po.bracket_results(po.bracket(2), [[15]], {1: "Worst", 2: "Better"},
+                             {("Worst", 15): 90.0, ("Better", 15): 90.0},
+                             current_week=16, losers_advance=True)
+    assert res[0][0]["winner"] == "Better"
+    assert res[0][0]["advances"] == "Worst"

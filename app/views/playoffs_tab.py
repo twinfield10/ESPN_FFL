@@ -1,6 +1,6 @@
-"""The Playoffs tab: seeds and the bracket, "if the season ended today".
+"""The Playoffs tab: seeds, the bracket and the Sacko, "if the season ended today".
 
-Three sections. **Seeds** is the whole league in ESPN's order -- division winners first,
+Four sections. **Seeds** is the whole league in ESPN's order -- division winners first,
 then the league's own tiebreaker -- with the playoff line drawn and every tie
 explained, because a seed that differs from the table you would sort yourself (Jeffs
 2026: the league's top scorer fourth on head-to-head) needs its reason on the page.
@@ -8,6 +8,8 @@ explained, because a seed that differs from the table you would sort yourself (J
 scoring weeks it is played in. **Odds** is the nightly simulation of the rest of the
 season and the bracket (:mod:`Scripts.playoff_odds`): each seed, the playoffs, a bye,
 the division, the title, and each team's likeliest first playoff opponent.
+**Sacko** is the losers' bracket of the teams that missed: each game's loser
+moves on, and the last loser is the Sacko (:func:`Scripts.playoffs.sacko_seed`).
 
 The rules come from ``meta["playoff_settings"]``, which the nightly records from
 ESPN's ``mSettings`` (see :func:`Scripts.playoffs.settings_from_espn`); the results
@@ -195,48 +197,57 @@ def _styled(frame: pl.DataFrame, owner: Optional[str], cut: int):
         return frame
 
 
-def slot_label(slot: po.Slot, names: Dict[int, str], prev_round: str) -> str:
-    """``(3) Sam Giammalva``, or ``Winner of Quarterfinal 2``."""
+def slot_label(slot: po.Slot, names: Dict[int, str], prev_round: str,
+               feeder: str = "Winner") -> str:
+    """``(3) Sam Giammalva``, or ``Winner of Quarterfinal 2`` (``Loser of`` in the Sacko)."""
     if slot.seed is not None:
         return f"({slot.seed}) {names.get(slot.seed, '—')}"
-    return f"Winner of {prev_round} {slot.winner_of + 1}"
+    return f"{feeder} of {prev_round} {slot.winner_of + 1}"
 
 
 def bracket_rows(seeds: pl.DataFrame, settings: dict,
-                 results: Optional[List[List[dict]]] = None) -> List[dict]:
+                 results: Optional[List[List[dict]]] = None,
+                 sacko: bool = False) -> List[dict]:
     """Every bracket game as display text, round by round.
 
     Args:
-        seeds: :func:`Scripts.playoffs.seed`.
+        seeds: :func:`Scripts.playoffs.seed`, or :func:`Scripts.playoffs.sacko_seed`
+            with ``sacko``.
         settings: ``meta["playoff_settings"]``.
         results: :func:`Scripts.playoffs.bracket_results`, once the playoffs have
             started. A slot whose feeding game is decided then names the team that
-            won it, and a round under way carries each side's score.
+            advanced from it, and a round under way carries each side's score.
+        sacko: Draw the Sacko: every team in ``seeds`` plays, losers advance, and the
+            loser of the last game is marked as the Sacko.
 
     Returns:
         list: ``{round, name, weeks, game, high, low}`` dicts in bracket order.
     """
-    n = int(settings.get("playoff_team_count") or 0)
+    n = seeds.height if sacko else int(settings.get("playoff_team_count") or 0)
     rounds = po.bracket(n)
     names = {int(r["seed"]): r["team"] for r in seeds.iter_rows(named=True)}
     seed_of = {team: s for s, team in names.items()}
-    labels = po.round_names(len(rounds))
+    labels = (po.sacko_round_names if sacko else po.round_names)(len(rounds))
     weeks = po.round_weeks(settings, len(rounds))
+    feeder = "Loser" if sacko else "Winner"
     out = []
     for r, games in enumerate(rounds):
-        prev = _singular(labels[r - 1]) if r else ""
+        prev = (f"{labels[r - 1]}, game" if sacko else _singular(labels[r - 1])) if r else ""
+        last = r == len(rounds) - 1
         for g in games:
             res = results[r][g.index] if results and r < len(results) else {}
             sides = []
             for slot, key in ((g.high, "high"), (g.low, "low")):
                 team = res.get(key)
                 label = (f"({seed_of.get(team, '?')}) {team}" if team is not None
-                         else slot_label(slot, names, prev))
+                         else slot_label(slot, names, prev, feeder))
                 score = res.get(f"{key}_score")
                 if score is not None:
                     label += f" · {score:.1f}"
                 if team is not None and res.get("winner") == team:
                     label += " ✓"
+                if sacko and last and team is not None and res.get("advances") == team:
+                    label += " — Sacko"
                 sides.append(label)
             out.append({
                 "round": r + 1, "name": labels[r], "weeks": weeks[r], "game": g.index + 1,
@@ -256,14 +267,16 @@ def _weeks_text(weeks: List[int]) -> str:
 
 
 def render_bracket(seeds: pl.DataFrame, settings: dict, owner: Optional[str],
-                   results: Optional[List[List[dict]]] = None) -> None:
+                   results: Optional[List[List[dict]]] = None,
+                   sacko: bool = False) -> None:
     """One column per round; byes listed above the first."""
-    rows = bracket_rows(seeds, settings, results)
+    rows = bracket_rows(seeds, settings, results, sacko=sacko)
     if not rows:
-        st.info("This league's settings have fewer than two playoff teams.")
+        st.info("Fewer than two teams missed the playoffs, so there is no Sacko."
+                if sacko else "This league's settings have fewer than two playoff teams.")
         return
     n_rounds = max(r["round"] for r in rows)
-    byes = po.byes(int(settings.get("playoff_team_count") or 0))
+    byes = po.byes(seeds.height if sacko else int(settings.get("playoff_team_count") or 0))
     names = {int(r["seed"]): r["team"] for r in seeds.iter_rows(named=True)}
 
     for col, r in zip(st.columns(n_rounds), range(1, n_rounds + 1)):
@@ -349,3 +362,45 @@ def render_playoffs(selection: session.Selection) -> None:
     else:
         st.caption("If the season ended today.")
     render_bracket(seeds, settings, selection.my_owner, results)
+
+    render_sacko(selection, games, divisions, settings, ineligible, team_stats, over)
+
+
+def sacko_caption(sacko: pl.DataFrame, settings: dict) -> str:
+    """What the Sacko is, and a warning when the league runs out of weeks for it."""
+    n = sacko.height
+    rounds = len(po.bracket(n))
+    periods = len(settings.get("playoff_periods") or [])
+    byes = po.byes(n)
+    text = (f"The {n} teams that missed the playoffs play for their lives: each game's "
+            f"winner (✓) is out, the loser moves on, and the loser of the last game is "
+            f"the Sacko. Seed 1 is the worst record")
+    text += (f"; the {byes} worst teams get first-round byes, so they lose their "
+             f"first chance to get out." if byes else ".")
+    if rounds > periods:
+        text += (f" {n} teams need {rounds} rounds, but this league has only {periods} "
+                 f"playoff weeks, so the last {rounds - periods} round"
+                 f"{'s have' if rounds - periods > 1 else ' has'} no week to be played in.")
+    return text
+
+
+def render_sacko(selection: session.Selection, games: pl.DataFrame,
+                 divisions: Dict[str, str], settings: dict, ineligible: List[str],
+                 team_stats: pl.DataFrame, over: bool) -> None:
+    """The Sacko tournament: the teams that missed the playoffs, losers advancing."""
+    st.subheader("Sacko")
+    sacko = po.sacko_seed(games, divisions, settings, ineligible)
+    if sacko.height < 2:
+        st.info("Fewer than two teams missed the playoffs, so there is no Sacko.")
+        return
+    st.caption(sacko_caption(sacko, settings)
+               + ("" if over else " If the season ended today."))
+    results = None
+    if over:
+        rounds = po.bracket(sacko.height)
+        by_seed = {int(r["seed"]): r["team"] for r in sacko.iter_rows(named=True)}
+        results = po.bracket_results(
+            rounds, po.round_weeks(settings, len(rounds)), by_seed,
+            po.week_scores(team_stats, selection.season),
+            int((selection.meta or {}).get("current_week") or 0), losers_advance=True)
+    render_bracket(sacko, settings, selection.my_owner, results, sacko=True)
