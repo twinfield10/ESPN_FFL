@@ -253,25 +253,33 @@ def test_playoffs_not_started_filters_nothing():
     assert games_that_matter(meta, pl.from_pandas(_team_stats())) == {}
 
 
-def test_publish_drops_starts_by_teams_that_are_out(driver):
+@pytest.fixture
+def knights(driver, monkeypatch):
+    """``driver`` with the league's config supplied, so CI's example config will do."""
+    monkeypatch.setattr(driver, "resolve_league", lambda name: {
+        "key": "knights_ffl", "end": 2026, "primary_own": "Ann"})
+    return driver
+
+
+def test_publish_drops_starts_by_teams_that_are_out(knights):
     zeros = pd.DataFrame([_row(w, o, f"{o} {w}", "WR", 0.0)
                           for w in (2, 3) for o in ("Ann", "Bob", "Cal", "Dee")])
     store.write_league_store(
         2026, "knights_ffl", lineups=zeros, team_stats=_team_stats(),
         meta_extra={"current_week": 3, "playoff_settings": PLAYOFF_SETTINGS})
-    assert driver.run(["Knights_FFL"], season=2026) == {"Knights_FFL": "ok"}
-    out = driver.published["Knights_FFL"]
+    assert knights.run(["Knights_FFL"], season=2026) == {"Knights_FFL": "ok"}
+    out = knights.published["Knights_FFL"]
     # Both brackets are one game here, so week 2 settles everything.
     assert set(out["Zero_Starters"]["PLAYER"]) == {"Ann 2", "Bob 2", "Cal 2", "Dee 2"}
     assert out["Zero_Starters_Owners"]["COUNT"].tolist() == [1, 1, 1, 1]
 
 
-def test_publish_stops_when_the_bracket_cannot_be_read(driver, lineups):
+def test_publish_stops_when_the_bracket_cannot_be_read(knights, lineups):
     store.write_league_store(
         2026, "knights_ffl", lineups=lineups,
         meta_extra={"current_week": 3, "playoff_settings": PLAYOFF_SETTINGS})
-    assert "FileNotFoundError" in driver.run(["Knights_FFL"], season=2026)["Knights_FFL"]
-    assert driver.published == {}
+    assert "FileNotFoundError" in knights.run(["Knights_FFL"], season=2026)["Knights_FFL"]
+    assert knights.published == {}
 
 
 # --- highlights ---------------------------------------------------------------
