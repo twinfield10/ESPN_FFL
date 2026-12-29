@@ -218,3 +218,21 @@ Winfield_Football is in the Final, week 1 of 2. Knights_FFL is eliminated in the
 quarterfinals, lost to Walker Thomas 135.2–177.4. GOP_Degenerates is in the
 semifinals. Jeffs_League is champion; Sam Giammalva's −120 commissioner adjustment
 left him on −3.0 in the final.
+
+## The punishment log counts only games that matter (built 2026-12-29)
+
+Knights_FFL's `Zero_Starters` counted every week for every team, so an owner who was
+already out was still logged for a lineup nobody needed. `playoffs.games_by_week` now
+gives the teams with a bracket game in each playoff week, and `Scripts/zero_starters.py`
+drops the rest. The regular season is unchanged.
+
+- A team counts in the winners' bracket until it loses and in the Sacko until it wins.
+  The game that ends its season counts; anything after it does not.
+- **A bye does not count**, in either bracket (owner's call, 2026-12-29). The team is
+  still alive, but its score that week decides nothing.
+- If the playoffs have started and `team_stats` cannot say who is playing, the publish
+  fails for the league and the Sheet keeps its last good tabs.
+
+On the 2026-12-29 store this took the log from 79 rows to 72. Week 16 loses Bryan
+Stieneker (3), Turner Banwell and Corson P, who were out. Week 15 loses Sam Boxley and
+Robert Cooleen, who had the Sacko byes. None was marked `COMPLETE`.

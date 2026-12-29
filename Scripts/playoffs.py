@@ -38,7 +38,7 @@ See ``docs/plans/57-playoff-bracket.md``.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Tuple
 
 import polars as pl
 
@@ -721,6 +721,52 @@ class SeasonStatus(NamedTuple):
     live: bool
     headline: str
     detail: str = ""
+
+
+def games_by_week(settings: Dict[str, Any], seeds: pl.DataFrame, sacko: pl.DataFrame,
+                  scores: Dict[Tuple[str, int], float],
+                  current_week: int) -> Dict[int, FrozenSet[str]]:
+    """Who had a bracket game to play in each playoff week.
+
+    That is the teams still in the winners' bracket or the Sacko, minus any on a bye.
+    A bye team is alive (:attr:`SeasonStatus.live`), but its score that week decides
+    nothing. The game that knocks a team out is one it played, so it is included.
+
+    Args:
+        settings: ``meta["playoff_settings"]``.
+        seeds: :func:`seed` on the completed regular season.
+        sacko: :func:`sacko_seed` on the same games.
+        scores: :func:`week_scores`.
+        current_week: ``meta["current_week"]``. A round is decided once it is past, and
+            only then does the next one have teams in it.
+
+    Returns:
+        dict: ``{scoring_week: teams}`` for every playoff week; an empty set for a
+        week with no game drawn. Regular-season weeks are not in it.
+
+    Raises:
+        ValueError: A finished playoff week has no scores, so nobody can be ruled out.
+    """
+    weeks = [w for _, period in settings.get("playoff_periods") or [] for w in period]
+    scored = {w for (_, w), points in scores.items() if points}
+    missing = [w for w in weeks if w < current_week and w not in scored]
+    if missing:
+        raise ValueError(f"team_stats has no scores for finished playoff week(s) {missing}")
+
+    playing: Dict[int, set] = {w: set() for w in weeks}
+    for pool, losers in ((seeds.filter(pl.col("in_playoffs")), False), (sacko, True)):
+        if pool.height < 2:
+            continue
+        by_seed = {int(r["seed"]): r["team"] for r in pool.iter_rows(named=True)}
+        rounds = bracket(pool.height)
+        round_wks = round_weeks(settings, len(rounds))
+        results = bracket_results(rounds, round_wks, by_seed, scores, current_week,
+                                  losers_advance=losers)
+        for rw, games in zip(round_wks, results):
+            teams = {t for g in games for t in (g["high"], g["low"]) if t is not None}
+            for w in rw:
+                playing[w] |= teams
+    return {w: frozenset(teams) for w, teams in playing.items()}
 
 
 def _round_week_text(rw: List[int], week: int) -> str:

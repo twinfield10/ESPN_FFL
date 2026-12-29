@@ -7,6 +7,7 @@ Sheet by hand and must survive every publish.
 """
 
 import pandas as pd
+import polars as pl
 import pytest
 
 from Scripts import paths, store
@@ -17,6 +18,7 @@ from Scripts.zero_starters import (
     LOG_COLUMNS,
     TALLY_COLUMNS,
     carry_marks,
+    games_that_matter,
     highlight_rules,
     owner_tally,
     zero_point_starters,
@@ -71,6 +73,14 @@ def test_status_separates_a_player_who_sat(lineups):
 def test_a_frame_without_game_state_reports_nothing(lineups):
     log = zero_point_starters(lineups.drop(columns="game_state"))
     assert log.empty and list(log.columns) == LOG_COLUMNS
+
+
+def test_only_teams_with_a_game_count_in_a_playoff_week(lineups):
+    log = zero_point_starters(lineups, playing={2: frozenset({"Bob"})})
+    assert set(log["PLAYER"]) == {"Bye RB"}
+    # A week that is not listed is the regular season, which counts for everyone.
+    log = zero_point_starters(lineups, playing={3: frozenset()})
+    assert set(log["PLAYER"]) == {"Dud WR", "Bad DST", "Bye RB"}
 
 
 # --- COMPLETE survives a publish -------------------------------------------
@@ -217,6 +227,50 @@ def test_a_failed_read_publishes_nothing(driver, lineups, monkeypatch):
                              meta_extra={"current_week": 2})
     results = driver.run(["Knights_FFL"], season=2026)
     assert "ConnectionError" in results["Knights_FFL"]
+    assert driver.published == {}
+
+
+PLAYOFF_SETTINGS = {
+    "playoff_team_count": 2, "regular_season_periods": 1,
+    "seeding_rule": "TOTAL_POINTS_SCORED", "playoff_periods": [[2, [2]], [3, [3]]]}
+
+
+def _team_stats():
+    """Ann and Bob make the playoffs; Cal and Dee play the Sacko in week 2."""
+    games = [(1, "Ann", 120, "Cal", 80), (1, "Bob", 110, "Dee", 70),
+             (2, "Ann", 90, "Bob", 100), (2, "Cal", 95, "Dee", 60)]
+    rows = []
+    for week, a, pa, b, pb in games:
+        for t, s, o, os in ((a, pa, b, pb), (b, pb, a, pa)):
+            rows.append({"year": 2026, "week": week, "team_owner": t, "opp_owner": o,
+                         "team_score": float(s), "opp_score": float(os),
+                         "team_division": "", "is_regular_season": week == 1})
+    return pd.DataFrame(rows)
+
+
+def test_playoffs_not_started_filters_nothing():
+    meta = {"season": 2026, "current_week": 1, "playoff_settings": PLAYOFF_SETTINGS}
+    assert games_that_matter(meta, pl.from_pandas(_team_stats())) == {}
+
+
+def test_publish_drops_starts_by_teams_that_are_out(driver):
+    zeros = pd.DataFrame([_row(w, o, f"{o} {w}", "WR", 0.0)
+                          for w in (2, 3) for o in ("Ann", "Bob", "Cal", "Dee")])
+    store.write_league_store(
+        2026, "knights_ffl", lineups=zeros, team_stats=_team_stats(),
+        meta_extra={"current_week": 3, "playoff_settings": PLAYOFF_SETTINGS})
+    assert driver.run(["Knights_FFL"], season=2026) == {"Knights_FFL": "ok"}
+    out = driver.published["Knights_FFL"]
+    # Both brackets are one game here, so week 2 settles everything.
+    assert set(out["Zero_Starters"]["PLAYER"]) == {"Ann 2", "Bob 2", "Cal 2", "Dee 2"}
+    assert out["Zero_Starters_Owners"]["COUNT"].tolist() == [1, 1, 1, 1]
+
+
+def test_publish_stops_when_the_bracket_cannot_be_read(driver, lineups):
+    store.write_league_store(
+        2026, "knights_ffl", lineups=lineups,
+        meta_extra={"current_week": 3, "playoff_settings": PLAYOFF_SETTINGS})
+    assert "FileNotFoundError" in driver.run(["Knights_FFL"], season=2026)["Knights_FFL"]
     assert driver.published == {}
 
 

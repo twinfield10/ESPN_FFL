@@ -10,12 +10,22 @@ one who has not kicked off yet, so a row only counts once ``game_state`` says th
 game is over (``post``) or never happened (``bye`` -- starting a player on bye is
 exactly the mistake this table exists to record).
 
+Only starts that mattered count: every regular-season week, then in the playoff
+weeks only teams with a game in the winners' bracket or the Sacko
+(:func:`games_that_matter`). A team that is out, or on a first-round bye, has nothing
+riding on its lineup.
+
 The tab is half generated, half hand-kept: the league marks ``COMPLETE`` in the
 Sheet once a punishment is served. A publish rewrites the tab, so it reads the
 tab first and :func:`carry_marks` puts every hand-kept column back on its row.
 """
 
+from typing import Dict, FrozenSet, Optional
+
 import pandas as pd
+import polars as pl
+
+from Scripts import playoffs as po
 
 #: Config keys of the leagues whose Sheet carries the tab.
 ZERO_STARTER_LEAGUES = {"knights_ffl"}
@@ -50,13 +60,50 @@ ROW_KEY = ["WK", "OWNER", "PLAYER"]
 TALLY_COLUMNS = ["OWNER", "COUNT", "OPEN", "PTS"]
 
 
+def games_that_matter(meta: dict, team_stats: pl.DataFrame) -> Dict[int, FrozenSet[str]]:
+    """The owners whose starts count in each playoff week: those with a bracket game.
+
+    Seeded as the Playoffs tab and the Home cards are, so all three agree on who is
+    still in it.
+
+    Args:
+        meta: The store's ``meta.json``, with ``playoff_settings`` recorded.
+        team_stats: The league's ``team_stats``.
+
+    Returns:
+        dict: :func:`Scripts.playoffs.games_by_week`. Empty before the playoffs start.
+
+    Raises:
+        ValueError: The playoffs have started but ``team_stats`` cannot say who is
+            still in them.
+    """
+    settings = meta["playoff_settings"]
+    season, current = int(meta["season"]), int(meta.get("current_week") or 1)
+    weeks = [w for _, period in settings.get("playoff_periods") or [] for w in period]
+    if not weeks or current < min(weeks):
+        return {}
+    games = po.games_from_team_stats(
+        team_stats, season, through_week=int(settings["regular_season_periods"]))
+    if games.is_empty():
+        raise ValueError(f"team_stats has no {season} regular season to seed from")
+    divisions = po.divisions_from_team_stats(team_stats, season)
+    ineligible = meta.get("playoff_ineligible") or []
+    return po.games_by_week(
+        settings, po.seed(games, divisions, settings, ineligible),
+        po.sacko_seed(games, divisions, settings, ineligible),
+        po.week_scores(team_stats, season), current)
+
+
 def zero_point_starters(lineups: pd.DataFrame,
-                        start_week: int = PUNISHMENT_START_WEEK) -> pd.DataFrame:
-    """Every started player whose final score was zero or less.
+                        start_week: int = PUNISHMENT_START_WEEK,
+                        playing: Optional[Dict[int, FrozenSet[str]]] = None) -> pd.DataFrame:
+    """Every started player whose final score was zero or less, in a game that mattered.
 
     Args:
         lineups: The stored lineup frame for one league-season.
         start_week: First week that counts.
+        playing: :func:`games_that_matter`. In a week it lists, only those owners'
+            starts count; every other week counts for everyone.
 
     Returns:
         pd.DataFrame: One row per offending start, newest week first and worst
@@ -72,6 +119,10 @@ def zero_point_starters(lineups: pd.DataFrame,
                      & lineups["game_state"].isin(FINAL_STATES)
                      & (lineups["points"] <= 0)
                      & (lineups["week"] >= start_week)]
+    if playing:
+        counts = [week not in playing or owner in playing[week]
+                  for week, owner in zip(starts["week"], starts["team_owner"])]
+        starts = starts[counts]
     if starts.empty:
         return pd.DataFrame(columns=LOG_COLUMNS)
 
