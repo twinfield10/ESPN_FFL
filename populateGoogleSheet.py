@@ -23,6 +23,7 @@ import time
 
 # Data Manipulation
 import numpy as np
+import polars as pl
 
 # Google Sheet
 import gspread
@@ -50,6 +51,7 @@ from Scripts.projection_utils import (
 from Scripts.zero_starters import (
     ZERO_STARTER_LEAGUES,
     carry_marks,
+    games_that_matter,
     highlight_rules,
     owner_tally,
     zero_point_starters,
@@ -859,8 +861,18 @@ def run(leagues=None, season=None):
                 # on a phone. COMPLETE is kept by hand in the Sheet, so the tab
                 # is read before it is rewritten; a failed read fails the league
                 # here, before anything is cleared.
+                #
+                # In the playoffs only teams with a bracket game count, which needs
+                # `team_stats`; without it the league fails here for the same reason.
+                playing = None
+                if meta.get("playoff_settings"):
+                    playing = games_that_matter(meta, pl.from_pandas(
+                        read_league_store(year, cfg['key'], "team_stats")))
+                else:
+                    print("  Zero_Starters: no playoff_settings in the store, so "
+                          "every week counts for every team")
                 zero_log, lost = carry_marks(
-                    zero_point_starters(LINEUPS),
+                    zero_point_starters(LINEUPS, playing=playing),
                     read_tab(select_league, "Zero_Starters"))
                 if not lost.empty:
                     print(f"  Zero_Starters: {len(lost)} marked row(s) no longer "

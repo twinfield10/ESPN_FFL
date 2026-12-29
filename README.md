@@ -686,7 +686,9 @@ a pre-draft job; the runbook has the decision rule.
 ESPN, so the two outputs cannot disagree.
 
 **Knights FFL also gets a punishment log.** `Zero_Starters` lists every start from
-week 2 on that finished at zero or less, and `Zero_Starters_Owners` totals them with
+week 2 on that finished at zero or less, as long as the game mattered: every
+regular-season week, then only teams with a game in the playoff bracket or the Sacko
+(a playoff or Sacko bye does not count). `Zero_Starters_Owners` totals them with
 an `OPEN` count. `COMPLETE` on the log is typed into the Sheet by hand: each publish
 reads the tab first and puts every mark back on its row (by week, owner and player),
 and stops before clearing anything if that read fails. Open rows are yellow for the

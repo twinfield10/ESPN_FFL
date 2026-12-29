@@ -43,7 +43,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from Scripts import store
+from Scripts import http_timeout, store
 from Scripts.config_utils import build_lg_vars, get_season, resolve_league
 from Scripts.paths import REPO_ROOT
 
@@ -811,6 +811,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if unknown:
         p.error(f"unknown --what value(s) {unknown}; known: {list(WHAT_CHOICES)}")
 
+    http_timeout.install()
     results, _ = refresh(
         leagues=None if args.all else args.leagues,
         season=args.season,

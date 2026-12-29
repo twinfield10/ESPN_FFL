@@ -363,3 +363,44 @@ def test_a_negative_score_reads_as_a_minus_sign():
     """Jeffs 2026: a −120 commissioner adjustment left the beaten finalist on −3.0."""
     game = {"high": "A", "low": "B", "high_score": 131.6, "low_score": -3.0}
     assert po._score_text(game, "A") == "131.6 – −3.0"
+
+
+# --- who has a game, week by week --------------------------------------------------
+
+def _games(played, current_week, cfg=SET8):
+    g, div = _round_robin(EIGHT), {t: "" for t in EIGHT}
+    return po.games_by_week(cfg, po.seed(g, div, cfg), po.sacko_seed(g, div, cfg),
+                            played, current_week)
+
+
+def test_games_go_to_playoff_winners_and_sacko_losers():
+    games = _games(WEEK8, 9)
+    assert games[8] == set("ABCDEFGH")      # the game that ends a season still counts
+    assert games[9] == {"D", "B", "H", "F"}
+
+
+def test_games_leave_out_a_bye_and_cover_both_weeks_of_a_two_week_round():
+    # Six make it: A and B are on a bye while C v F and D v E play weeks 8-9.
+    cfg = settings(6, regular_season_periods=7,
+                   playoff_periods=[[8, [8, 9]], [9, [10]], [10, [11]]])
+    played = {(t, w): s for w in (8, 9)
+              for t, s in dict(C=100, F=50, D=100, E=50, G=60, H=70).items()}
+    games = _games(played, 10, cfg)
+    assert games[8] == games[9] == set("CDEFGH")
+    # The bye teams come in; G v H was the whole Sacko, so nobody is left in it.
+    assert games[10] == set("ABCD")
+
+
+def test_games_leave_out_a_sacko_bye():
+    # Two make it, so six play the Sacko and the two worst, H and G, get its byes.
+    cfg = settings(2, regular_season_periods=7,
+                   playoff_periods=[[8, [8]], [9, [9]], [10, [10]]])
+    played = {(t, 8): s for t, s in dict(A=90, B=80, C=100, D=100, E=50, F=50).items()}
+    games = _games(played, 9, cfg)
+    assert games[8] == set("ABCDEF")
+    assert games[9] == set("EFGH")
+
+
+def test_games_refuse_a_finished_week_without_scores():
+    with pytest.raises(ValueError, match="no scores"):
+        _games({}, 9)
